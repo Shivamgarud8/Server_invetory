@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
-import { Empty, EnvBadge, Field, Modal, fmtDate, timeAgo, useUi } from "../components/ui";
+import { ClientChip, Empty, EnvBadge, Field, Modal, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api, download } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useDebounced, useLoad, useLookups } from "../lib/hooks";
-import type { Application, Dependency, Deployment, History, Server } from "../lib/types";
+import type { Application, Client, Dependency, Deployment, Domain, History, Server } from "../lib/types";
 import { SERVICE_STYLE } from "../components/Architecture";
 
 interface Matrix {
@@ -80,13 +80,14 @@ function Deployments() {
       </div>
       <div className="table-wrap">
         <table className="tbl">
-          <thead><tr><th>Server</th><th>Application</th><th>Component</th><th>Type / port</th><th>Version</th><th>Previous</th><th>Env</th><th>Deployed</th><th>By</th><th /></tr></thead>
+          <thead><tr><th>Server</th><th>Client</th><th>Application</th><th>Component</th><th>Type / port</th><th>Version</th><th>Previous</th><th>Env</th><th>Deployed</th><th>By</th><th /></tr></thead>
           <tbody>
             {data?.map((d) => (
               <tr key={d.id}>
                 <td>{d.server?.name || <span className="muted">—</span>}</td>
+                <td><ClientChip client={d.client} /></td>
                 <td><b>{d.application.name}</b></td>
-                <td>{d.component}{d.image && <div className="mono small muted">{d.image}</div>}</td>
+                <td>{d.component}{d.container_name && <div className="mono small">📦 {d.container_name}</div>}{d.image && <div className="mono small muted">{d.image}</div>}</td>
                 <td className="nowrap"><span className="badge" style={{ background: (SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other).color + "22", color: (SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other).color }}>{(SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other).icon} {d.service_type}</span>{d.port && <span className="mono small"> :{d.port}</span>}</td>
                 <td className="mono"><b>{d.current_version}</b></td>
                 <td className="mono muted">{d.previous_version || "—"}</td>
@@ -156,7 +157,10 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
   const { toast } = useUi();
   const lk = useLookups();
   const { data: servers } = useLoad(() => api.get<Server[]>("/servers"));
+  const { data: clients } = useLoad(() => api.get<Client[]>("/clients").catch(() => [] as Client[]));
+  const { data: domains } = useLoad(() => api.get<Domain[]>("/domains").catch(() => [] as Domain[]));
   const [f, setF] = useState({
+    client_id: String(initial?.client?.id || ""), container_name: initial?.container_name || "", domain_id: String(initial?.domain_id || ""),
     application_id: String(initial?.application.id || ""), component: initial?.component || "", server_id: String(initial?.server?.id || ""),
     environment_id: String(initial?.environment.id || ""), current_version: initial?.current_version || "", image: initial?.image || "", notes: initial?.notes || "",
     service_type: initial?.service_type || "other", port: initial?.port ? String(initial.port) : "", protocol: initial?.protocol || "", health_url: initial?.health_url || "",
@@ -168,7 +172,8 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
   };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const body = { ...f, application_id: +f.application_id, environment_id: +f.environment_id, server_id: f.server_id ? +f.server_id : null, port: f.port ? +f.port : null };
+    const body = { ...f, application_id: +f.application_id, environment_id: +f.environment_id, server_id: f.server_id ? +f.server_id : null, port: f.port ? +f.port : null,
+      client_id: f.client_id ? +f.client_id : null, domain_id: f.domain_id ? +f.domain_id : null };
     try {
       if (initial) await api.put(`/deployments/${initial.id}`, body);
       else await api.post("/deployments", body);
@@ -179,7 +184,7 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
     }
   };
   return (
-    <Modal title={initial ? "Edit deployment record" : "Track a deployment"} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="dep">Save</button></>}>
+    <Modal wide title={initial ? "Edit application instance" : "Track an application instance"} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="dep">Save</button></>}>
       <form id="dep" className="form-grid" onSubmit={submit}>
         <Field label="Application" required>
           <select required value={f.application_id} onChange={(e) => set("application_id", e.target.value)}><option value="">Select…</option>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
@@ -191,6 +196,9 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
         <Field label="Environment" required>
           <select required value={f.environment_id} onChange={(e) => set("environment_id", e.target.value)}><option value="">Select…</option>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
         </Field>
+        <Field label="Client"><select value={f.client_id} onChange={(e) => set("client_id", e.target.value)}><option value="">— shared / none —</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+        <Field label="Container name"><input className="mono" value={f.container_name} onChange={(e) => set("container_name", e.target.value)} placeholder="tagid-api-snitch" /></Field>
+        <Field label="Domain"><select value={f.domain_id} onChange={(e) => set("domain_id", e.target.value)}><option value="">—</option>{domains?.filter((d) => !f.client_id || !d.client || d.client.id === +f.client_id).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
         <Field label="Current version (or -)" required><input className="mono" required value={f.current_version} onChange={(e) => set("current_version", e.target.value)} placeholder="v3.33.4" /></Field>
         <Field label="Image"><input className="mono" value={f.image} onChange={(e) => set("image", e.target.value)} /></Field>
         <Field label="Service type">

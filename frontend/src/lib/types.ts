@@ -17,8 +17,9 @@ export interface Me {
   vault_provider: string;
 }
 
-export type IpType = "private" | "public" | "vpn" | "network" | "management";
-export interface Network { id?: number; ip_type: IpType; ip_address: string; label: string | null }
+export type IpType = "public" | "private" | "vpn" | "additional";
+export interface Network { id?: number; ip_type: IpType; ip_address: string; label: string | null; is_primary: boolean }
+export interface ServerRoleType { id: number; code: string; name: string; is_system: boolean; sort_order: number }
 export type Health = "healthy" | "warning" | "critical" | "offline" | "unknown";
 export interface ClientBrief { id: number; name: string; color: string }
 export interface Spec { cpu_cores: number | null; ram_gb: number | null; disk_gb: number | null; disk_usage_pct: number | null }
@@ -28,9 +29,11 @@ export interface Server {
   name: string;
   hostname: string | null;
   environment: Environment;
-  client: ClientBrief | null;
+  clients: ClientBrief[];
+  roles: string[];
+  shared: boolean;
+  primary_ip: string | null;
   server_type: string;
-  role: string;
   ssh_user: string | null;
   ssh_port: number | null;
   ssh_auth_method: string | null;
@@ -115,6 +118,9 @@ export interface Deployment {
   port: number | null;
   protocol: string | null;
   health_url: string | null;
+  client: ClientBrief | null;
+  container_name: string | null;
+  domain_id: number | null;
 }
 
 export interface History {
@@ -164,7 +170,8 @@ export interface Client {
   name: string;
   code: string | null;
   description: string | null;
-  architecture_type: "single" | "three_tier" | "shared_db" | "custom";
+  architecture_type: "single" | "multi_server" | "three_tier" | "shared_db" | "shared_nginx" | "shared_app" | "custom";
+  environment: Environment | null;
   color: string;
   contact: string | null;
   notes: string | null;
@@ -177,6 +184,9 @@ export interface Client {
   service_count: number;
   domain_count: number;
   credential_count: number;
+  database_count: number;
+  shared_server_count: number;
+  applications: string[];
   environments: string[];
   health: Record<string, number>;
 }
@@ -197,6 +207,33 @@ export interface Domain {
   health_status: Health;
   health_detail: string | null;
   health_checked_at: string | null;
+  routes: Route[];
+}
+
+export interface Route {
+  id: number;
+  domain_id: number;
+  path: string;
+  upstream_server: { id: number; name: string } | null;
+  upstream_instance_id: number | null;
+  upstream_instance_label: string | null;
+  upstream_port: number | null;
+  notes: string | null;
+}
+
+export interface Database {
+  id: number;
+  name: string;
+  engine: string;
+  server: { id: number; name: string };
+  instance_id: number | null;
+  client: ClientBrief | null;
+  environment: Environment | null;
+  port: number | null;
+  notes: string | null;
+  connections: { id: number; label: string }[];
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Dependency { id: number; from_service_id: number; to_service_id: number; protocol: string | null; port: number | null; label: string | null }

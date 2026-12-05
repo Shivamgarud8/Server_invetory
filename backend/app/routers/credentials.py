@@ -125,8 +125,8 @@ def _apply(db: Session, p: Principal, c: Credential, body: CredentialIn) -> None
     for f in _FIELDS:
         setattr(c, f, getattr(body, f))
     c.name = body.name.strip()
-    if c.client_id is None and srv is not None:
-        c.client_id = srv.client_id  # inherit the server's client
+    if c.client_id is None and srv is not None and len(srv.client_links) == 1:
+        c.client_id = srv.client_links[0].client_id  # inherit the client of a dedicated server
     if c.rotation_policy == "static":
         c.rotation_interval_days = None
         c.next_rotation_at = None

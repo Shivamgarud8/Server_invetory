@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHead } from "../components/Layout";
-import { ClientChip, Empty, EnvBadge, HealthBadge, timeAgo, useUi } from "../components/ui";
+import { ClientChip, ClientChips, Empty, EnvBadge, HealthBadge, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
@@ -68,8 +68,8 @@ export function Monitoring() {
             <tbody>{sorted.map((s) => (
               <tr key={s.id}>
                 <td><HealthBadge status={s.health_status} /></td>
-                <td><Link to={`/servers/${s.id}`}><b>{s.name}</b></Link><div className="small muted">{s.role}</div></td>
-                <td><ClientChip client={s.client} /></td>
+                <td><Link to={`/servers/${s.id}`}><b>{s.name}</b></Link><div className="small muted">{s.roles.join(", ")}</div></td>
+                <td><ClientChips clients={s.clients} /></td>
                 <td><EnvBadge env={s.environment} /></td>
                 <td className="mono small">{(ipOf(s, "private") || ipOf(s, "vpn") || ipOf(s, "public") || s.hostname || "—").split(",")[0]}:{s.ssh_port || 22}</td>
                 <td className="small">{s.health_detail || "—"}</td>

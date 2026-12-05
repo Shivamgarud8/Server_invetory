@@ -12,12 +12,12 @@ Confirmed 2026-12-05:
 - [x] **Executor (§12).** Runs through GitHub Actions `workflow_dispatch` plus a signed callback.
       The portal never runs SSH commands.
 
-Open (answer before Phase 2 coding):
-- [ ] **Old server role `combined`.** Multi-role makes it redundant. Proposal: migrate `combined` → no role,
+Accepted 2026-12-05 ("do all"):
+- [x] **Old server role `combined`.** Multi-role makes it redundant. Proposal: migrate `combined` → no role,
       list those servers once for a manual role pick. Downgrade restores `combined`.
-- [ ] **Old IP types `network` / `management`.** The spec has public / private / VPN (NetBird) / additional.
+- [x] **Old IP types `network` / `management`.** The spec has public / private / VPN (NetBird) / additional.
       Proposal: convert them to `additional` with label "network"/"management" (downgrade reverses this from the label).
-- [ ] **Chart library (Phase 4/7).** None exists today. Proposal: `recharts`.
+- [x] **Chart library (Phase 4/7).** None exists today. Proposal: `recharts`.
 
 ## 1. What exists (keep working)
 | Area | Today | Files |
@@ -101,21 +101,22 @@ Request status: `submitted → changes_requested ↺ | approved | rejected → d
 - [x] Inspect code, data model, routes, RBAC, scheduler, UI
 - [x] `CLAUDE.md`, `docs/SPEC.md` (full spec), `docs/PLAN.md`
 
-### Phase 2: Servers & clients (§3, §4, §6, §21)
-- [ ] Migration 0003: tables/columns from the Phase 2 block above + backfills + `downgrade()`
-- [ ] Servers: spec field list (description = existing `purpose`), optional IPs, one primary, multi/custom roles
-- [ ] Settings: manage server role types (custom roles)
-- [ ] Clients: environment, app name, linked servers (dedicated/shared), instances (container, port, domain), databases + connections, Nginx routes
-- [ ] Client view (all infra + IPs + versions) and server view (hosted clients with app/container/port/db/domain/version)
-- [ ] Keep template wizard; make it write the new relations
-- [ ] Backup export/restore + Excel import cover the new tables
-- [ ] RBAC + audit on every new endpoint; tests: 12 clients on one server, shared DB, backfill up/down
+### Phase 2: Servers & clients (§3, §4, §6, §21) ✅
+- [x] Migration 0003: tables/columns from the Phase 2 block above + backfills + `downgrade()`
+- [x] Servers: spec field list (description = existing `purpose`), optional IPs, one primary, multi/custom roles
+- [x] Settings: manage server role types (custom roles)
+- [x] Clients: environment, app name, linked servers (dedicated/shared), instances (container, port, domain), databases + connections, Nginx routes
+- [x] Client view (all infra + IPs + versions) and server view (hosted clients with app/container/port/db/domain/version)
+- [x] Keep template wizard; make it write the new relations
+- Note: `servers.server_type` (free text from the spreadsheets) overlaps with roles. It is kept optional, not removed — decide later whether to drop it.
+- [x] Backup export/restore + Excel import cover the new tables
+- [x] RBAC + audit on every new endpoint; tests: 12 clients on one server, shared DB, backfill up/down
 
-### Phase 3: Diagrams (§5)
-- [ ] Graph built only from saved relations (instances, databases, routes, dependencies). Templates are no longer used.
-- [ ] Client view + full infrastructure view. Nodes show name, IPs, roles, ports, domains. Directional arrows.
-- [ ] Shared DB/Nginx fan-in; several clients/DBs on one server
-- [ ] Regenerate (keeps manual notes/boxes), saved layout per view; export PNG, SVG, PDF
+### Phase 3: Diagrams (§5) ✅
+- [x] Graph built only from saved relations (instances, databases, routes, dependencies). Templates are no longer used.
+- [x] Client view + full infrastructure view. Nodes show name, IPs, roles, ports, domains. Directional arrows.
+- [x] Shared DB/Nginx fan-in; several clients/DBs on one server
+- [x] Regenerate (keeps manual notes/boxes), saved layout per view; export PNG, SVG, PDF
 
 ### Phase 4: SSL & monitoring (§7, §8, §9, §18 integrations)
 - [ ] Review ssl-expiry-checker; write findings in PLAN; adapt cert fetch/parse into `health.py`

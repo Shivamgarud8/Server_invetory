@@ -21,11 +21,11 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { toPng } from "html-to-image";
+import { toPng, toSvg } from "html-to-image";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import type { Credential, Deployment, Domain, Server } from "../lib/types";
+import type { Credential, Database, Deployment, Domain, Server } from "../lib/types";
 import { SecretCell } from "./SecretCell";
 import { EnvBadge, HealthBadge, Modal, fmtDate, useUi } from "./ui";
 
@@ -44,8 +44,11 @@ export const SERVICE_STYLE: Record<string, { color: string; icon: string; label:
   other: { color: "#64748b", icon: "◻", label: "Other" },
 };
 const ROLE_COLOR: Record<string, string> = {
-  proxy: "#3b82f6", application: "#8b5cf6", combined: "#6366f1", database: "#f59e0b", storage: "#10b981",
-  monitoring: "#eab308", other: "#64748b",
+  proxy: "#3b82f6", web: "#0ea5e9", frontend: "#06b6d4", application: "#8b5cf6", worker: "#ec4899", combined: "#475569",
+  database: "#f59e0b", cache: "#ef4444", storage: "#10b981", monitoring: "#eab308", shared: "#334155", other: "#64748b",
+};
+const EDGE_COLOR: Record<string, string> = {
+  dependency: "#8b5cf6", route: "#3b82f6", proxy: "#2563eb", db: "#d97706", dns: "#0ea5e9", manual: "#10b981",
 };
 const HEALTH_DOT: Record<string, string> = { healthy: "#22c55e", warning: "#f59e0b", critical: "#ef4444", offline: "#ef4444", unknown: "#94a3b8" };
 
@@ -53,11 +56,20 @@ type DiagramTheme = "technical" | "professional";
 const ThemeCtx = createContext<DiagramTheme>("technical");
 
 interface NodeData extends Record<string, unknown> {
-  kind: "internet" | "domain" | "server" | "service" | "custom" | "note";
+  kind: "internet" | "domain" | "server" | "service" | "database" | "custom" | "note";
   ref_id?: number;
   label: string;
   subtitle?: string;
   role?: string;
+  roles?: string[];
+  shared?: boolean;
+  clients?: string[];
+  other_clients?: string[];
+  extra_ips?: string[];
+  private_ip?: string | null;
+  container?: string | null;
+  client?: string | null;
+  client_color?: string | null;
   env?: string;
   env_color?: string;
   ip?: string | null;
@@ -103,14 +115,26 @@ function ServerNode({ data, selected }: NodeProps<FlowNode>) {
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderBottom: `1px dashed ${c}66` }}>
         <span style={{ width: 9, height: 9, borderRadius: 9, background: HEALTH_DOT[data.health || "unknown"] }} title={data.health} />
         <b style={{ fontSize: 14 }}>🖧 {data.label}</b>
-        <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 9, background: c, color: "#fff", textTransform: "uppercase" }}>{data.role}</span>
+        <span style={{ marginLeft: "auto" }} />
+        {data.shared && <span title={(data.clients || []).join(", ")} style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 9, background: "#f59e0b", color: "#111" }}>SHARED{data.clients && data.clients.length > 1 ? ` ×${data.clients.length}` : ""}</span>}
         {data.env && <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 9, background: data.env_color, color: "#fff" }}>{data.env}</span>}
       </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: "4px 12px 0" }}>
+        {(data.roles?.length ? data.roles : ["no role"]).slice(0, 5).map((r) => (
+          <span key={r} style={{ fontSize: 9.5, fontWeight: 700, padding: "1px 6px", borderRadius: 8, background: ROLE_COLOR[r] || "#64748b", color: "#fff", textTransform: "uppercase" }}>{r}</span>
+        ))}
+        {(data.roles?.length || 0) > 5 && <span style={{ fontSize: 10, color: p.muted }}>+{(data.roles?.length || 0) - 5}</span>}
+      </div>
       <div style={{ padding: "4px 12px", fontSize: 11.5, color: p.muted, fontFamily: "ui-monospace, monospace", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-        title={[data.ip, data.public_ip && `public ${data.public_ip}`, data.vpn_ip && `vpn ${data.vpn_ip}`].filter(Boolean).join(" · ")}>
-        {data.ip || "no IP"}{data.public_ip && data.public_ip !== data.ip ? ` · pub ${data.public_ip}` : ""}{data.vpn_ip ? ` · vpn ${data.vpn_ip}` : ""}
+        title={[data.ip && `primary ${data.ip}`, data.private_ip && `private ${data.private_ip}`, data.public_ip && `public ${data.public_ip}`, data.vpn_ip && `vpn ${data.vpn_ip}`, ...(data.extra_ips || [])].filter(Boolean).join(" · ")}>
+        {data.ip || "no IP"}{data.public_ip && data.public_ip !== data.ip ? ` · pub ${data.public_ip}` : ""}{data.vpn_ip && data.vpn_ip !== data.ip ? ` · vpn ${data.vpn_ip}` : ""}
         {data.credentials ? ` · 🔐${data.credentials}` : ""}
       </div>
+      {data.other_clients && data.other_clients.length > 0 && (
+        <div style={{ padding: "0 12px", fontSize: 10.5, color: p.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={data.other_clients.join(", ")}>
+          also serves: {data.other_clients.join(", ")}
+        </div>
+      )}
     </div>
   );
 }
@@ -120,6 +144,7 @@ function ServiceNode({ data, selected }: NodeProps<FlowNode>) {
   const p = palette(theme);
   const s = SERVICE_STYLE[data.service_type || "other"] || SERVICE_STYLE.other;
   const c = data.color || s.color;
+  const isDb = data.kind === "database";
   return (
     <div style={{
       width: "100%", height: "100%", borderRadius: 10, background: theme === "technical" ? `linear-gradient(135deg, ${c}33, ${c}11)` : "#fff",
@@ -128,9 +153,12 @@ function ServiceNode({ data, selected }: NodeProps<FlowNode>) {
     }}>
       <NodeResizer isVisible={selected} minWidth={120} minHeight={44} color={c} />
       {handles}
-      <div style={{ fontWeight: 700, fontSize: 12.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s.icon} {data.label}</div>
-      <div style={{ fontSize: 10.5, color: p.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        {data.app && data.app !== data.label ? `${data.app} · ` : ""}{data.port ? `:${data.port}` : s.label}{data.version && data.version !== "-" ? ` · ${data.version}` : ""}
+      <div style={{ fontWeight: 700, fontSize: 12.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", gap: 4, alignItems: "center" }}>
+        <span>{isDb ? "🛢" : s.icon} {data.label}</span>
+        {data.client && <span title={`Client: ${data.client}`} style={{ marginLeft: "auto", fontSize: 9, fontWeight: 700, padding: "0 5px", borderRadius: 6, background: data.client_color || "#64748b", color: "#fff", maxWidth: 70, overflow: "hidden", textOverflow: "ellipsis" }}>{data.client}</span>}
+      </div>
+      <div style={{ fontSize: 10.5, color: p.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={data.container || undefined}>
+        {data.app && data.app !== data.label ? `${data.app} · ` : ""}{data.port ? `:${data.port}` : s.label}{data.version && data.version !== "-" ? ` · ${data.version}` : ""}{data.container ? ` · ${data.container}` : ""}
       </div>
     </div>
   );
@@ -186,13 +214,13 @@ interface SavedLayout {
 function styleEdge(e: Edge, theme: DiagramTheme): Edge {
   const kind = (e.data as { kind?: string } | undefined)?.kind;
   const p = palette(theme);
-  const color = kind === "dependency" ? "#8b5cf6" : kind === "route" ? "#3b82f6" : kind === "dns" ? "#0ea5e9" : kind === "manual" ? "#10b981" : p.edge;
+  const color = EDGE_COLOR[kind || ""] || p.edge;
   return {
     ...e,
     type: "smoothstep",
-    animated: kind === "dependency" || kind === "route",
+    animated: kind === "dependency" || kind === "route" || kind === "proxy",
     markerEnd: { type: MarkerType.ArrowClosed, color },
-    style: { stroke: color, strokeWidth: kind === "inferred" ? 1.2 : 2, strokeDasharray: kind === "inferred" ? "5 5" : undefined },
+    style: { stroke: color, strokeWidth: 2, strokeDasharray: kind === "db" ? "6 3" : undefined },
     labelStyle: { fill: p.text, fontSize: 11, fontWeight: 600 },
     labelBgStyle: { fill: p.panel, fillOpacity: 0.9 },
     labelBgPadding: [4, 2],
@@ -245,6 +273,7 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
   const [services, setServices] = useState<Deployment[]>([]);
   const [creds, setCreds] = useState<Credential[]>([]);
   const [domain, setDomain] = useState<Domain | null>(null);
+  const [database, setDatabase] = useState<Database | null>(null);
 
   useEffect(() => {
     if (d.kind === "server" && d.ref_id) {
@@ -257,23 +286,27 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
       api.get<Deployment[]>("/deployments").then((all) => setServices(all.filter((x) => x.id === d.ref_id))).catch(() => undefined);
     }
     if (d.kind === "domain" && d.ref_id) api.get<Domain[]>("/domains").then((all) => setDomain(all.find((x) => x.id === d.ref_id) || null)).catch(() => undefined);
+    if (d.kind === "database" && d.ref_id) api.get<Database[]>("/databases").then((all) => setDatabase(all.find((x) => x.id === d.ref_id) || null)).catch(() => undefined);
   }, [d.kind, d.ref_id, can]);
 
   const ip = (t: string) => server?.networks.filter((n) => n.ip_type === t).map((n) => n.ip_address.split("/")[0]).join(", ") || "—";
+  const sshHost = server?.primary_ip || "";
   const svc = d.kind === "service" ? services[0] : null;
 
   return (
-    <Modal wide title={<span>{d.kind === "server" ? "🖧" : d.kind === "service" ? SERVICE_STYLE[d.service_type || "other"]?.icon : "🌐"} {d.label}</span>} onClose={onClose}>
+    <Modal wide title={<span>{d.kind === "server" ? "🖧" : d.kind === "service" ? SERVICE_STYLE[d.service_type || "other"]?.icon : d.kind === "database" ? "🛢" : "🌐"} {d.label}</span>} onClose={onClose}>
       {d.kind === "server" && server && (
         <div className="grid grid-2">
           <dl className="kv">
-            <dt>Role</dt><dd>{server.role} · {server.server_type}</dd>
+            <dt>Roles</dt><dd>{server.roles.join(", ") || "—"}{server.server_type ? ` · ${server.server_type}` : ""}</dd>
+            <dt>Clients</dt><dd>{server.clients.map((c) => c.name).join(", ") || "—"}{server.shared ? " (shared)" : ""}</dd>
             <dt>Environment</dt><dd><EnvBadge env={server.environment} /></dd>
             <dt>Status</dt><dd><HealthBadge status={server.health_status} detail={server.health_detail} at={server.health_checked_at} /></dd>
             <dt>Private IP</dt><dd className="mono">{ip("private")}</dd>
             <dt>Public IP</dt><dd className="mono">{ip("public")}</dd>
             <dt>VPN IP</dt><dd className="mono">{ip("vpn")}</dd>
-            <dt>SSH</dt><dd className="mono">{server.ssh_user ? `ssh ${server.ssh_port && server.ssh_port !== 22 ? `-p ${server.ssh_port} ` : ""}${server.ssh_user}@${ip("private") !== "—" ? ip("private").split(",")[0] : ip("public").split(",")[0]}` : "—"}</dd>
+            <dt>Additional</dt><dd className="mono">{ip("additional")}</dd>
+            <dt>SSH</dt><dd className="mono">{server.ssh_user && sshHost ? `ssh ${server.ssh_port && server.ssh_port !== 22 ? `-p ${server.ssh_port} ` : ""}${server.ssh_user}@${sshHost}` : "—"}</dd>
             <dt>Auth</dt><dd>{server.ssh_auth_method || "—"}{server.ssh_key_ref ? ` · key: ${server.ssh_key_ref}` : ""}</dd>
             <dt>OS</dt><dd>{[server.os_name, server.os_version].filter(Boolean).join(" ") || "—"}</dd>
             <dt>Spec</dt><dd>{server.spec?.cpu_cores ?? "–"} vCPU · {server.spec?.ram_gb ?? "–"} GB RAM · {server.spec?.disk_gb ?? "–"} GB</dd>
@@ -317,6 +350,16 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
           <dt>Purpose</dt><dd>{domain.purpose || "—"}</dd>
         </dl>
       )}
+      {database && (
+        <dl className="kv">
+          <dt>Database</dt><dd className="mono">{database.name}</dd>
+          <dt>Engine</dt><dd>{database.engine}{database.port ? ` :${database.port}` : ""}</dd>
+          <dt>Server</dt><dd>{database.server.name}</dd>
+          <dt>Client</dt><dd>{database.client?.name || "shared / none"}</dd>
+          <dt>Used by</dt><dd>{database.connections.map((x) => x.label).join(", ") || "—"}</dd>
+          <dt>Notes</dt><dd style={{ whiteSpace: "pre-wrap" }}>{database.notes || "—"}</dd>
+        </dl>
+      )}
       {(d.kind === "custom" || d.kind === "note") && <p style={{ whiteSpace: "pre-wrap" }}>{d.text || <span className="muted">No description</span>}</p>}
       {(d.kind === "server" || d.kind === "service") && (
         <>
@@ -338,7 +381,8 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
 
 // ---------------------------------------------------------------- editor
 
-function Editor({ clientId, clientName }: { clientId: number; clientName: string }) {
+function Editor({ clientId, clientName }: { clientId?: number; clientName: string }) {
+  const base = clientId ? `/clients/${clientId}/architecture` : "/architecture/full";
   const { can } = useAuth();
   const { toast, confirm } = useUi();
   const rf = useReactFlow<FlowNode, Edge>();
@@ -348,20 +392,26 @@ function Editor({ clientId, clientName }: { clientId: number; clientName: string
   const [info, setInfo] = useState<{ saved_at: string | null; saved_by: string | null }>({ saved_at: null, saved_by: null });
   const [detail, setDetail] = useState<FlowNode | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [summary, setSummary] = useState<Record<string, number> | null>(null);
   const editable = can("clients.update");
   const p = palette(theme);
 
-  const load = useCallback(async (ignoreSaved = false) => {
-    const r = await api.get<{ generated: { nodes: FlowNode[]; edges: Edge[] }; saved: SavedLayout | null; saved_at: string | null; saved_by: string | null }>(`/clients/${clientId}/architecture`);
-    const t = (!ignoreSaved && r.saved?.theme) || theme;
-    const m = merge(r.generated, ignoreSaved ? null : r.saved, t);
+  /** regenerate = automatic positions from the saved relations, keeping manual boxes, notes and connections */
+  const load = useCallback(async (regenerate = false) => {
+    const r = await api.get<{ generated: { nodes: FlowNode[]; edges: Edge[]; summary?: Record<string, number> }; saved: SavedLayout | null; saved_at: string | null; saved_by: string | null }>(base);
+    const t = r.saved?.theme || theme;
+    const keep = regenerate && r.saved
+      ? { ...r.saved, nodes: r.saved.nodes.filter((n) => n.data?.kind === "custom" || n.data?.kind === "note") }
+      : r.saved;
+    const m = merge(r.generated, keep, t);
+    setSummary(r.generated.summary || null);
     setTheme(t);
     setNodes(m.nodes);
     setEdges(m.edges);
     setInfo({ saved_at: r.saved_at, saved_by: r.saved_by });
     setDirty(false);
     setTimeout(() => rf.fitView({ padding: 0.15 }), 50);
-  }, [clientId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [base]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     load().catch((e) => toast(e.message, true));
@@ -381,7 +431,7 @@ function Editor({ clientId, clientName }: { clientId: number; clientName: string
 
   const save = async () => {
     try {
-      await api.put(`/clients/${clientId}/architecture`, { layout: toSaved(nodes, edges, theme) });
+      await api.put(base, { layout: toSaved(nodes, edges, theme) });
       toast("Architecture saved");
       setDirty(false);
       load();
@@ -422,21 +472,29 @@ function Editor({ clientId, clientName }: { clientId: number; clientName: string
   };
 
   const autoLayout = async () => {
-    if (!(await confirm("Re-generate the layout?", <p>Positions, sizes and colours go back to the automatic layout. Manual boxes, notes and connections are removed until you reload without saving.</p>, false))) return;
+    if (!(await confirm("Regenerate the diagram?", <p>The diagram is rebuilt from the saved servers, clients, applications, databases and routes. Positions, sizes and colours go back to the automatic layout; your boxes, notes and manual connections are kept. Nothing is saved until you click Save layout.</p>, false))) return;
     await load(true);
     setDirty(true);
   };
 
-  const exportImage = async (asPdf: boolean) => {
+  const exportImage = async (format: "png" | "svg" | "pdf") => {
     const el = document.querySelector<HTMLElement>(".arch-flow .react-flow__viewport");
     if (!el) return;
     const bounds = getNodesBounds(nodes);
     const w = Math.min(4000, Math.max(1200, bounds.width + 200)), h = Math.min(4000, Math.max(800, bounds.height + 200));
     const vp = getViewportForBounds(bounds, w, h, 0.2, 2, 0.08);
+    const opts = { backgroundColor: p.bg, width: w, height: h,
+      style: { width: `${w}px`, height: `${h}px`, transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` } };
     try {
-      const url = await toPng(el, { backgroundColor: p.bg, width: w, height: h, pixelRatio: 2,
-        style: { width: `${w}px`, height: `${h}px`, transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` } });
-      if (!asPdf) {
+      if (format === "svg") {
+        const a = document.createElement("a");
+        a.href = await toSvg(el, opts);
+        a.download = `${clientName}-architecture.svg`;
+        a.click();
+        return;
+      }
+      const url = await toPng(el, { ...opts, pixelRatio: 2 });
+      if (format === "png") {
         const a = document.createElement("a");
         a.href = url;
         a.download = `${clientName}-architecture.png`;
@@ -470,12 +528,13 @@ function Editor({ clientId, clientName }: { clientId: number; clientName: string
               🎨 Colour <input type="color" disabled={!selected.length} style={{ width: 22, height: 18, padding: 0, border: 0 }} onChange={(e) => recolor(e.target.value)} />
             </label>
             <button className="btn sm danger" disabled={!selected.length && !selectedEdges.length} onClick={removeSelected}>🗑 Remove</button>
-            <button className="btn sm" onClick={autoLayout}>↻ Auto layout</button>
+            <button className="btn sm" onClick={autoLayout}>↻ Regenerate</button>
           </>}
           <span className="spacer" />
           <span className="small muted">{info.saved_at ? `Saved ${fmtDate(info.saved_at, true)} by ${info.saved_by}` : "Not saved yet — automatic layout"}</span>
-          <button className="btn sm" onClick={() => exportImage(false)}>⇩ PNG</button>
-          <button className="btn sm" onClick={() => exportImage(true)}>⇩ PDF</button>
+          <button className="btn sm" onClick={() => exportImage("png")}>⇩ PNG</button>
+          <button className="btn sm" onClick={() => exportImage("svg")}>⇩ SVG</button>
+          <button className="btn sm" onClick={() => exportImage("pdf")}>⇩ PDF</button>
           {editable && <button className="btn sm primary" onClick={save}>{dirty ? "● " : ""}Save layout</button>}
         </div>
         <div className="arch-flow" style={{ height: "calc(100vh - 280px)", minHeight: 520, background: p.bg, borderRadius: "0 0 10px 10px" }}>
@@ -495,14 +554,16 @@ function Editor({ clientId, clientName }: { clientId: number; clientName: string
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1.4} color={p.grid} />
             <Controls showInteractive={false} />
-            <MiniMap pannable zoomable nodeColor={(n) => (n.data as NodeData).color || SERVICE_STYLE[(n.data as NodeData).service_type || ""]?.color || ROLE_COLOR[(n.data as NodeData).role || ""] || "#64748b"}
+            <MiniMap pannable zoomable nodeColor={(n) => (n.data as NodeData).color || SERVICE_STYLE[(n.data as NodeData).service_type || ""]?.color || ROLE_COLOR[(n.data as NodeData).roles?.[0] || ""] || "#64748b"}
               style={{ background: p.panel }} maskColor={theme === "technical" ? "rgba(2,6,23,0.6)" : "rgba(241,245,249,0.6)"} />
           </ReactFlow>
         </div>
         <div className="filters" style={{ borderTop: "1px solid var(--border)", borderBottom: 0, gap: 14 }}>
           {legend.map(([k, s]) => <span key={k} className="small"><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: s.color, marginRight: 4 }} />{s.icon} {s.label}</span>)}
           <span className="spacer" />
-          <span className="small muted">Double-click a node for details & credentials · drag between handles to connect · dashed = inferred</span>
+          <span className="small"><b style={{ color: EDGE_COLOR.proxy }}>━</b> Nginx route · <b style={{ color: EDGE_COLOR.db }}>╍</b> database · <b style={{ color: EDGE_COLOR.dependency }}>━</b> dependency · <b style={{ color: EDGE_COLOR.manual }}>━</b> manual</span>
+          {summary && <span className="small muted">{summary.servers} servers ({summary.shared_servers} shared) · {summary.instances} apps · {summary.databases} DBs · {summary.domains} domains</span>}
+          <span className="small muted">Double-click a node for details · drag between handles to connect</span>
         </div>
       </div>
       {detail && <NodeDetail node={detail} onClose={() => setDetail(null)} />}
@@ -510,7 +571,8 @@ function Editor({ clientId, clientName }: { clientId: number; clientName: string
   );
 }
 
-export function ArchitectureEditor(props: { clientId: number; clientName: string }) {
+/** clientId given: that client's architecture. No clientId: the complete infrastructure. */
+export function ArchitectureEditor(props: { clientId?: number; clientName: string }) {
   return (
     <ReactFlowProvider>
       <Editor {...props} />

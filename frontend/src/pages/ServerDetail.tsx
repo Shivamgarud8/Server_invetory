@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { SecretCell } from "../components/SecretCell";
-import { ClientChip, Empty, EnvBadge, HealthBadge, StatusBadge, TagChips, fmtDate, timeAgo, useUi } from "../components/ui";
+import { ClientChip, ClientChips, Empty, EnvBadge, HealthBadge, RoleChips, SharedBadge, StatusBadge, TagChips, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
 import type { AuditEntry, Credential, Deployment, Server } from "../lib/types";
-import { ServerForm, ipOf } from "./Servers";
+import { IP_TYPE_LABEL, ServerForm, useRoleNames } from "./Servers";
 
 export function ServerDetail() {
   const { id } = useParams();
@@ -22,6 +22,7 @@ export function ServerDetail() {
     [id],
   );
   const [editing, setEditing] = useState(false);
+  const roleNames = useRoleNames();
 
   if (error) return <div className="card card-pad empty">{error}</div>;
   if (!s) return null;
@@ -40,11 +41,11 @@ export function ServerDetail() {
   const spec = s.spec;
   return (
     <>
-      <PageHead title={s.name} sub={<span className="row wrap"><ClientChip client={s.client} /><EnvBadge env={s.environment} /> <StatusBadge status={s.status} /> <HealthBadge status={s.health_status} detail={s.health_detail} at={s.health_checked_at} /> <span className="badge gray">{s.role}</span> <span>{s.server_type}</span> <TagChips tags={s.tags} /></span>}>
-        <Link to={s.client ? `/clients/${s.client.id}?tab=architecture` : "/servers"} className="btn">← Back</Link>
+      <PageHead title={s.name} sub={<span className="row wrap"><ClientChips clients={s.clients} /><SharedBadge shared={s.shared} count={s.clients.length} /><EnvBadge env={s.environment} /> <StatusBadge status={s.status} /> <HealthBadge status={s.health_status} detail={s.health_detail} at={s.health_checked_at} /> <RoleChips roles={s.roles} names={roleNames} /> <span>{s.server_type}</span> <TagChips tags={s.tags} /></span>}>
+        <Link to="/servers" className="btn">← Servers</Link>
         <button className="btn" onClick={() => {
           const { id: _id, created_at: _c, updated_at: _u, credential_count: _cc, deployment_count: _dc, health_status: _h, health_detail: _hd, health_checked_at: _hc, ...rest } = s;
-          const blob = new Blob([JSON.stringify({ ...rest, environment: s.environment.name, client: s.client?.name ?? null, tags: s.tags.map((t) => t.name) }, null, 2)], { type: "application/json" });
+          const blob = new Blob([JSON.stringify({ ...rest, environment: s.environment.name, clients: s.clients.map((c) => c.name), tags: s.tags.map((t) => t.name) }, null, 2)], { type: "application/json" });
           const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${s.name}.json`; a.click();
         }}>{"{ }"} Export JSON</button>
         {can("servers.delete") && <button className="btn danger" onClick={remove}>Delete</button>}
@@ -66,17 +67,20 @@ export function ServerDetail() {
           <h2>Server information</h2>
           <dl className="kv">
             <dt>Hostname</dt><dd className="mono">{s.hostname || "—"}</dd>
-            <dt>Private IP</dt><dd className="mono">{ipOf(s, "private") || "—"}</dd>
-            <dt>Public IP</dt><dd className="mono">{ipOf(s, "public") || "—"}</dd>
-            <dt>Network IP</dt><dd className="mono">{ipOf(s, "network") || "—"}</dd>
-            {ipOf(s, "management") && <><dt>Management</dt><dd className="mono">{ipOf(s, "management")}</dd></>}
-            <dt>VPN IP</dt><dd className="mono">{ipOf(s, "vpn") || "—"}</dd>
+            <dt>IP addresses</dt>
+            <dd>{s.networks.length ? s.networks.map((n) => (
+              <div key={n.id} className="row" style={{ gap: 6 }}>
+                <span className="mono">{n.ip_address.split("/")[0]}</span>
+                <span className="small muted">{IP_TYPE_LABEL[n.ip_type] || n.ip_type}{n.label ? ` · ${n.label}` : ""}</span>
+                {n.is_primary && <span className="badge ok">primary</span>}
+              </div>
+            )) : <span className="muted">None recorded</span>}</dd>
             <dt>SSH</dt><dd className="mono">{s.ssh_user ? `${s.ssh_user}@ port ${s.ssh_port || 22}` : "—"}{s.ssh_auth_method ? ` · ${s.ssh_auth_method}` : ""}</dd>
             <dt>Key reference</dt><dd>{s.ssh_key_ref || "—"}</dd>
             <dt>Provider</dt><dd>{s.provider || "—"}</dd>
             <dt>Location</dt><dd>{s.location || "—"}</dd>
             <dt>Owner</dt><dd>{s.owner || "—"}</dd>
-            <dt>Purpose</dt><dd>{s.purpose || "—"}</dd>
+            <dt>Description</dt><dd>{s.purpose || "—"}</dd>
             <dt>Notes</dt><dd style={{ whiteSpace: "pre-wrap" }}>{s.notes || "—"}</dd>
           </dl>
         </div>
@@ -97,6 +101,8 @@ export function ServerDetail() {
             <dt>Last updated</dt><dd>{fmtDate(s.updated_at, true)}</dd>
           </dl>
         </div>
+
+        <HostedClients serverId={s.id} />
 
         {can("credentials.view") && (
           <div className="card" style={{ gridColumn: "1 / -1" }}>
@@ -147,5 +153,62 @@ export function ServerDetail() {
       </div>
       {editing && <ServerForm initial={s} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
     </>
+  );
+}
+
+interface Hosted {
+  server: { id: number; name: string; roles: string[]; shared: boolean; primary_ip: string | null };
+  clients: {
+    client: { id: number; name: string; color: string } | null;
+    linked: boolean;
+    instances: { id: number; application: string; component: string; service_type: string; container_name: string | null; port: number | null; version: string; environment: string; deployed_at: string; domain: string | null; databases: { id: number; name: string; server: string; engine: string }[] }[];
+    databases: { id: number; name: string; engine: string; port: number | null; used_by: string[] }[];
+    domains: { name: string; path: string | null; port: number | null; via: string | null }[];
+  }[];
+}
+
+/** Server-to-client mapping: what each client runs on this server. */
+function HostedClients({ serverId }: { serverId: number }) {
+  const { data } = useLoad(() => api.get<Hosted>(`/servers/${serverId}/hosted`), [serverId]);
+  if (!data) return null;
+  const real = data.clients.filter((g) => g.client);
+  return (
+    <div className="card" style={{ gridColumn: "1 / -1" }}>
+      <div className="card-head">
+        <h2>Clients on this server</h2>
+        <span className="badge gray">{real.length}</span>
+        <span className="spacer" />
+        <SharedBadge shared={data.server.shared} count={real.length} />
+      </div>
+      {!data.clients.length && <Empty>No client uses this server yet. Link clients in the server form or from a client's page.</Empty>}
+      <div className="table-wrap">
+        <table className="tbl">
+          <thead><tr><th>Client</th><th>Application</th><th>Container</th><th>Port</th><th>Database</th><th>Domain</th><th>Version</th><th>Deployed</th></tr></thead>
+          <tbody>
+            {data.clients.flatMap((g) => {
+              const rows = g.instances.length ? g.instances : [null];
+              return rows.map((i, idx) => (
+                <tr key={`${g.client?.id ?? 0}-${i?.id ?? "none"}`}>
+                  {idx === 0 && <td rowSpan={rows.length}>{g.client ? <Link to={`/clients/${g.client.id}`}><ClientChip client={g.client} /></Link> : <span className="muted">Shared / no client</span>}</td>}
+                  {i ? <>
+                    <td><b>{i.application}</b> <span className="muted">/ {i.component}</span></td>
+                    <td className="mono small">{i.container_name || "—"}</td>
+                    <td className="mono">{i.port ?? "—"}</td>
+                    <td className="small">{i.databases.map((d) => <div key={d.id}><span className="mono">{d.name}</span> <span className="muted">@ {d.server}</span></div>)}{!i.databases.length && "—"}</td>
+                    <td className="small mono">{i.domain || g.domains.map((d) => d.name).join(", ") || "—"}</td>
+                    <td className="mono"><b>{i.version}</b></td>
+                    <td className="small">{fmtDate(i.deployed_at)}</td>
+                  </> : <td colSpan={7} className="small muted">
+                    {g.databases.length ? <>Databases: {g.databases.map((d) => <span key={d.id} className="mono" style={{ marginRight: 8 }}>{d.name}{d.used_by.length ? ` (used by ${d.used_by.join(", ")})` : ""}</span>)}</> : null}
+                    {g.domains.length ? <> Domains: {g.domains.map((d) => d.name).join(", ")}</> : null}
+                    {!g.databases.length && !g.domains.length && "Linked — no application recorded on this server yet"}
+                  </td>}
+                </tr>
+              ));
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }

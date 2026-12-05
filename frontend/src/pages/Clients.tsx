@@ -2,17 +2,18 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArchitectureEditor, SERVICE_STYLE } from "../components/Architecture";
 import { PageHead } from "../components/Layout";
-import { Empty, EnvBadge, Field, HealthBadge, Modal, fmtDate, useUi } from "../components/ui";
+import { ChipPicker, Empty, EnvBadge, Field, HealthBadge, Modal, RoleChips, SharedBadge, fmtDate, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useDebounced, useLoad, useLookups } from "../lib/hooks";
-import type { Client, Deployment, Server } from "../lib/types";
+import type { Client, Database, Deployment, Server } from "../lib/types";
 import { Credentials } from "./Credentials";
 import { DomainsTable } from "./Domains";
-import { Servers, ipOf } from "./Servers";
+import { IP_TYPE_LABEL, Servers, useRoleNames } from "./Servers";
 
 export const ARCH_LABEL: Record<string, string> = {
-  single: "Single server", three_tier: "Three-tier", shared_db: "Shared database", custom: "Custom",
+  single: "Single server", multi_server: "Multi-server", three_tier: "Three-tier", shared_db: "Shared database",
+  shared_nginx: "Shared Nginx", shared_app: "Shared app server", custom: "Custom",
 };
 
 // ---------------------------------------------------------------- list
@@ -44,7 +45,8 @@ export function Clients() {
             </div>
             {c.description && <p className="muted small" style={{ margin: "6px 0 0" }}>{c.description}</p>}
             <div className="row wrap" style={{ marginTop: 12, gap: 14 }}>
-              <span>🖧 <b>{c.server_count}</b> servers</span>
+              <span>🖧 <b>{c.server_count}</b> servers{c.shared_server_count ? <span className="muted"> ({c.shared_server_count} shared)</span> : null}</span>
+              <span>🛢 <b>{c.database_count}</b> DBs</span>
               <span>📦 <b>{c.service_count}</b> services</span>
               <span>🌐 <b>{c.domain_count}</b> domains</span>
               <span>🔐 <b>{c.credential_count}</b></span>
@@ -67,15 +69,18 @@ export function ClientForm({ initial, onClose, onSaved }: { initial: Client | nu
   const { toast } = useUi();
   const [f, setF] = useState({
     name: initial?.name || "", code: initial?.code || "", description: initial?.description || "",
+    environment_id: initial?.environment ? String(initial.environment.id) : "",
     architecture_type: initial?.architecture_type || "three_tier", color: initial?.color || "#6366f1",
     contact: initial?.contact || "", notes: initial?.notes || "", runbook: initial?.runbook || "",
     backup_policy: initial?.backup_policy || "", recovery_plan: initial?.recovery_plan || "",
   });
+  const lk = useLookups();
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    const body = { ...f, environment_id: f.environment_id ? +f.environment_id : null };
     try {
-      const c = initial ? await api.put<Client>(`/clients/${initial.id}`, f) : await api.post<Client>("/clients", f);
+      const c = initial ? await api.put<Client>(`/clients/${initial.id}`, body) : await api.post<Client>("/clients", body);
       toast(initial ? "Client updated" : "Client created");
       onSaved(c);
     } catch (e) {
@@ -91,6 +96,11 @@ export function ClientForm({ initial, onClose, onSaved }: { initial: Client | nu
         <Field label="Architecture type">
           <select value={f.architecture_type} onChange={(e) => set("architecture_type", e.target.value)}>
             {Object.entries(ARCH_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <Field label="Main environment">
+          <select value={f.environment_id} onChange={(e) => set("environment_id", e.target.value)}>
+            <option value="">— Several / not set —</option>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
         </Field>
         <Field label="Colour"><input type="color" value={f.color} onChange={(e) => set("color", e.target.value)} style={{ height: 38, padding: 2 }} /></Field>
@@ -129,7 +139,7 @@ export function ClientWorkspace() {
   };
 
   const tabs: [Tab, string, boolean][] = [
-    ["architecture", "🗺 Architecture", true], ["overview", "Overview", true], ["servers", `🖧 Servers (${c.server_count})`, can("servers.view")],
+    ["architecture", "🗺 Architecture", true], ["overview", "Infrastructure", true], ["servers", `🖧 Servers (${c.server_count})`, can("servers.view")],
     ["services", `📦 Services (${c.service_count})`, can("versions.view")], ["domains", `🌐 Domains (${c.domain_count})`, true],
     ["credentials", `🔐 Credentials (${c.credential_count})`, can("credentials.view")], ["runbook", "🛟 Runbook & DR", true],
     ["template", "✨ Template wizard", can("clients.update") && can("servers.create")],
@@ -137,7 +147,7 @@ export function ClientWorkspace() {
 
   return (
     <>
-      <PageHead title={c.name} sub={<span className="row wrap"><span className="badge primary">{ARCH_LABEL[c.architecture_type]}</span>{c.environments.map((e) => <span key={e} className="badge gray">{e}</span>)}<span>{c.description}</span></span>}>
+      <PageHead title={c.name} sub={<span className="row wrap"><span className="badge primary">{ARCH_LABEL[c.architecture_type]}</span>{c.environment && <EnvBadge env={c.environment} />}{c.environments.map((e) => <span key={e} className="badge gray">{e}</span>)}<span>{c.description}</span></span>}>
         <Link to="/clients" className="btn">← Clients</Link>
         {can("clients.delete") && <button className="btn danger" onClick={remove}>Delete</button>}
         {can("clients.update") && <button className="btn primary" onClick={() => setEditing(true)}>Edit client</button>}
@@ -147,7 +157,7 @@ export function ClientWorkspace() {
       {tab === "architecture" && (c.server_count || c.domain_count ? <ArchitectureEditor clientId={c.id} clientName={c.name} /> : (
         <div className="card"><Empty>No servers yet for {c.name}. {can("servers.create") ? <>Use the <a href="#" onClick={(e) => { e.preventDefault(); setTab("template"); }}>template wizard</a> or add servers to generate the diagram.</> : null}</Empty></div>
       ))}
-      {tab === "overview" && <Overview c={c} />}
+      {tab === "overview" && <Infrastructure c={c} onChange={reload} />}
       {tab === "servers" && <Servers clientId={c.id} embedded />}
       {tab === "services" && <ClientServices clientId={c.id} />}
       {tab === "domains" && <DomainsTable clientId={c.id} />}
@@ -165,35 +175,185 @@ export function ClientWorkspace() {
   );
 }
 
-function Overview({ c }: { c: Client }) {
-  const { data: servers } = useLoad(() => api.get<Server[]>("/servers", { client_id: c.id }), [c.id]);
+interface Infra {
+  servers: { id: number; name: string; roles: string[]; environment: string; env_color: string; primary_ip: string | null; ips: { type: string; ip: string; label: string | null; primary: boolean }[]; health_status: string; shared: boolean; clients: string[]; linked: boolean; used_for: string[] }[];
+  instances: { id: number; application: string; component: string; service_type: string; container_name: string | null; port: number | null; version: string; environment: string; server: string | null; domain: string | null; databases: { id: number; name: string; server: string }[]; deployed_at: string }[];
+  databases: { id: number; name: string; engine: string; port: number | null; server: string; server_id: number; owned: boolean; used_by: string[] }[];
+  domains: { id: number; name: string; entry_server: string | null; ssl_expires_at: string | null; health_status: string; routes: { path: string; upstream: string | null; port: number | null }[] }[];
+}
+
+const USED_FOR: Record<string, string> = { linked: "linked", application: "apps", database: "database", nginx: "Nginx entry", upstream: "upstream" };
+
+/** Client-wise infrastructure: every server (dedicated or shared), app instance, database and domain route. */
+function Infrastructure({ c, onChange }: { c: Client; onChange: () => void }) {
+  const { can } = useAuth();
+  const { toast, confirm } = useUi();
+  const roleNames = useRoleNames();
+  const { data, reload } = useLoad(() => api.get<Infra>(`/clients/${c.id}/infrastructure`), [c.id]);
+  const { data: allServers } = useLoad(() => (can("clients.update") ? api.get<Server[]>("/servers") : Promise.resolve([] as Server[])), [c.id]);
+  const [pick, setPick] = useState("");
+  const [dbEdit, setDbEdit] = useState<Database | "new" | null>(null);
+  const refresh = () => { reload(); onChange(); };
+
+  const link = async () => {
+    if (!pick) return;
+    await api.post(`/clients/${c.id}/servers`, { server_id: +pick }).then(() => { setPick(""); toast("Server linked"); refresh(); }).catch((e) => toast(e.message, true));
+  };
+  const unlink = async (id: number, name: string) => {
+    if (!(await confirm(`Unlink ${name} from ${c.name}?`, <p>The server itself is kept. Its application instances keep their client.</p>))) return;
+    await api.del(`/clients/${c.id}/servers/${id}`).then(() => { toast("Unlinked"); refresh(); }).catch((e) => toast(e.message, true));
+  };
+  const editDb = async (id: number) => {
+    const all = await api.get<Database[]>("/databases", { client_id: c.id }).catch(() => [] as Database[]);
+    const d = all.find((x) => x.id === id) || (await api.get<Database[]>("/databases")).find((x) => x.id === id);
+    if (d) setDbEdit(d);
+  };
+
+  if (!data) return null;
+  const linkedIds = new Set(data.servers.filter((s) => s.linked).map((s) => s.id));
   return (
-    <div className="grid grid-2">
-      <div className="card card-pad">
-        <h2>Client</h2>
-        <dl className="kv">
-          <dt>Code</dt><dd>{c.code || "—"}</dd>
-          <dt>Architecture</dt><dd>{ARCH_LABEL[c.architecture_type]}</dd>
-          <dt>Contact</dt><dd>{c.contact || "—"}</dd>
-          <dt>Environments</dt><dd className="row wrap">{c.environments.map((e) => <span key={e} className="badge gray">{e}</span>)}</dd>
-          <dt>Created</dt><dd>{fmtDate(c.created_at)}</dd>
-          <dt>Updated</dt><dd>{fmtDate(c.updated_at, true)}</dd>
-        </dl>
-      </div>
+    <div className="grid" style={{ gap: 16 }}>
       <div className="card">
-        <div className="card-head"><h2>Servers</h2></div>
-        <table className="tbl">
-          <thead><tr><th>Server</th><th>Role</th><th>Env</th><th>Private / VPN / Public</th><th>Status</th></tr></thead>
-          <tbody>{servers?.map((s) => (
-            <tr key={s.id}><td><Link to={`/servers/${s.id}`}><b>{s.name}</b></Link></td><td><span className="badge gray">{s.role}</span></td>
-              <td><EnvBadge env={s.environment} /></td>
-              <td className="mono small">{[ipOf(s, "private"), ipOf(s, "vpn"), ipOf(s, "public")].map((x) => x || "—").join(" / ")}</td>
-              <td><HealthBadge status={s.health_status} detail={s.health_detail} at={s.health_checked_at} /></td></tr>
-          ))}</tbody>
-        </table>
-        {servers && !servers.length && <Empty>No servers linked.</Empty>}
+        <div className="card-head">
+          <h2>Servers</h2><span className="badge gray">{data.servers.length}</span>
+          <span className="spacer" />
+          {can("clients.update") && (
+            <span className="row">
+              <select value={pick} onChange={(e) => setPick(e.target.value)} style={{ maxWidth: 260 }}>
+                <option value="">Link an existing server…</option>
+                {allServers?.filter((s) => !linkedIds.has(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.environment.name}){s.clients.length ? ` · ${s.clients.length} client(s)` : ""}</option>)}
+              </select>
+              <button className="btn sm primary" disabled={!pick} onClick={link}>Link</button>
+            </span>
+          )}
+        </div>
+        <div className="table-wrap">
+          <table className="tbl">
+            <thead><tr><th>Server</th><th>Roles</th><th>Used for</th><th>IP addresses</th><th>Env</th><th>Usage</th><th>Status</th><th /></tr></thead>
+            <tbody>{data.servers.map((s) => (
+              <tr key={s.id}>
+                <td><Link to={`/servers/${s.id}`}><b>{s.name}</b></Link></td>
+                <td className="small"><RoleChips roles={s.roles} names={roleNames} /></td>
+                <td className="small">{s.used_for.map((u) => <span key={u} className="badge gray" style={{ marginRight: 4 }}>{USED_FOR[u] || u}</span>)}</td>
+                <td className="mono small">{s.ips.map((ip) => <div key={ip.ip} title={IP_TYPE_LABEL[ip.type as keyof typeof IP_TYPE_LABEL]}>{ip.ip} <span className="muted">{ip.type}{ip.primary ? " ★" : ""}</span></div>)}{!s.ips.length && "—"}</td>
+                <td><span className="badge env" style={{ background: s.env_color }}>{s.environment}</span></td>
+                <td><SharedBadge shared={s.shared} count={s.clients.length} />{s.shared && <div className="small muted" title={s.clients.join(", ")}>{s.clients.filter((x) => x !== c.name).slice(0, 3).join(", ")}{s.clients.length > 4 ? "…" : ""}</div>}</td>
+                <td><HealthBadge status={s.health_status} /></td>
+                <td className="right">{can("clients.update") && s.linked && <button className="icon-btn" title="Unlink from client" onClick={() => unlink(s.id, s.name)}>⛓✕</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {!data.servers.length && <Empty>No servers yet. Link an existing server, or use the template wizard.</Empty>}
+        </div>
       </div>
+
+      <div className="card">
+        <div className="card-head"><h2>Applications & containers</h2><span className="badge gray">{data.instances.length}</span><span className="spacer" /><Link to="/versions" className="small">Manage in Version Management</Link></div>
+        <div className="table-wrap">
+          <table className="tbl">
+            <thead><tr><th>Application</th><th>Container</th><th>Server</th><th>Port</th><th>Database</th><th>Domain</th><th>Version</th><th>Env</th></tr></thead>
+            <tbody>{data.instances.map((i) => {
+              const st = SERVICE_STYLE[i.service_type] || SERVICE_STYLE.other;
+              return (
+                <tr key={i.id}>
+                  <td><b>{st.icon} {i.application}</b> <span className="muted">/ {i.component}</span></td>
+                  <td className="mono small">{i.container_name || "—"}</td>
+                  <td>{i.server || "—"}</td>
+                  <td className="mono">{i.port ?? "—"}</td>
+                  <td className="small">{i.databases.map((d) => <div key={d.id}><span className="mono">{d.name}</span> <span className="muted">@ {d.server}</span></div>)}{!i.databases.length && "—"}</td>
+                  <td className="mono small">{i.domain || "—"}</td>
+                  <td className="mono"><b>{i.version}</b></td>
+                  <td><span className="badge gray">{i.environment}</span></td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+          {!data.instances.length && <Empty>No application instances recorded for {c.name}.</Empty>}
+        </div>
+      </div>
+
+      <div className="grid grid-2">
+        <div className="card">
+          <div className="card-head"><h2>Databases</h2><span className="spacer" />{can("clients.create") && <button className="btn sm primary" onClick={() => setDbEdit("new")}>+ Database</button>}</div>
+          <table className="tbl">
+            <thead><tr><th>Database</th><th>Server</th><th>Used by</th><th /></tr></thead>
+            <tbody>{data.databases.map((d) => (
+              <tr key={d.id}>
+                <td><b className="mono">{d.name}</b><div className="small muted">{d.engine}{d.port ? ` :${d.port}` : ""}{!d.owned && " · used, owned elsewhere"}</div></td>
+                <td>{d.server}</td>
+                <td className="small">{d.used_by.join(", ") || "—"}</td>
+                <td className="right">{can("clients.update") && <button className="icon-btn" onClick={() => editDb(d.id)}>✎</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {!data.databases.length && <Empty>No databases recorded.</Empty>}
+        </div>
+        <div className="card">
+          <div className="card-head"><h2>Domains & routing</h2><span className="spacer" /><Link to="/domains" className="small">Manage domains</Link></div>
+          <ul className="feed">
+            {data.domains.map((d) => (
+              <li key={d.id} style={{ flexDirection: "column", alignItems: "stretch" }}>
+                <div className="row"><b className="mono">🌐 {d.name}</b><span className="spacer" /><HealthBadge status={d.health_status} />{d.ssl_expires_at && <span className="small muted">SSL {fmtDate(d.ssl_expires_at)}</span>}</div>
+                <div className="small muted">Entry: {d.entry_server || "—"}</div>
+                {d.routes.map((r, k) => <div key={k} className="small mono">↳ {r.path} → {r.upstream || "?"}{r.port ? ` :${r.port}` : ""}</div>)}
+              </li>
+            ))}
+          </ul>
+          {!data.domains.length && <Empty>No domains.</Empty>}
+        </div>
+      </div>
+      {dbEdit && <DatabaseForm initial={dbEdit === "new" ? null : dbEdit} clientId={c.id} onClose={() => setDbEdit(null)} onSaved={() => { setDbEdit(null); refresh(); }} />}
     </div>
+  );
+}
+
+export function DatabaseForm({ initial, clientId, onClose, onSaved }: { initial: Database | null; clientId?: number; onClose: () => void; onSaved: () => void }) {
+  const { toast, confirm } = useUi();
+  const { can } = useAuth();
+  const { data: servers } = useLoad(() => api.get<Server[]>("/servers"));
+  const { data: clients } = useLoad(() => api.get<Client[]>("/clients"));
+  const { data: instances } = useLoad(() => api.get<Deployment[]>("/deployments").catch(() => [] as Deployment[]));
+  const [f, setF] = useState({
+    name: initial?.name || "", engine: initial?.engine || "postgresql", server_id: String(initial?.server.id || ""),
+    client_id: String(initial?.client?.id || clientId || ""), port: initial?.port ? String(initial.port) : "5432",
+    instance_id: String(initial?.instance_id || ""), notes: initial?.notes || "",
+    connection_ids: initial?.connections.map((x) => x.id) || ([] as number[]),
+  });
+  const set = (k: keyof typeof f, v: unknown) => setF((p) => ({ ...p, [k]: v }));
+  const label = (d: Deployment) => `${d.application.name} / ${d.component}${d.client ? ` [${d.client.name}]` : ""}${d.server ? ` @ ${d.server.name}` : ""}`;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const body = { ...f, server_id: +f.server_id, client_id: f.client_id ? +f.client_id : null, port: f.port ? +f.port : null,
+      instance_id: f.instance_id ? +f.instance_id : null, notes: f.notes || null };
+    try {
+      if (initial) await api.put(`/databases/${initial.id}`, body);
+      else await api.post("/databases", body);
+      toast("Database saved");
+      onSaved();
+    } catch (err) {
+      toast((err as Error).message, true);
+    }
+  };
+  const remove = async () => {
+    if (!initial || !(await confirm(`Delete database record ${initial.name}?`, <p>Only the record in CloudOps is removed — nothing changes on the server.</p>))) return;
+    await api.del(`/databases/${initial.id}`).then(onSaved).catch((err) => toast(err.message, true));
+  };
+  const engines = (instances || []).filter((d) => d.service_type === "database" && (!f.server_id || d.server?.id === +f.server_id));
+  return (
+    <Modal wide title={initial ? `Edit ${initial.name}` : "Add database"} onClose={onClose}
+      footer={<>{initial && can("clients.delete") && <button className="btn danger" onClick={remove}>Delete</button>}<span className="spacer" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="dbf">Save</button></>}>
+      <form id="dbf" className="form-grid" onSubmit={submit}>
+        <Field label="Database name" required><input required className="mono" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="tagid_v4_prod" /></Field>
+        <Field label="Engine"><select value={f.engine} onChange={(e) => set("engine", e.target.value)}>{["postgresql", "mysql", "mariadb", "mongodb", "redis", "mssql", "oracle", "other"].map((x) => <option key={x}>{x}</option>)}</select></Field>
+        <Field label="Database server" required><select required value={f.server_id} onChange={(e) => set("server_id", e.target.value)}><option value="">Select…</option>{servers?.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.environment.name})</option>)}</select></Field>
+        <Field label="Port"><input type="number" min={1} max={65535} value={f.port} onChange={(e) => set("port", e.target.value)} /></Field>
+        <Field label="Owning client"><select value={f.client_id} onChange={(e) => set("client_id", e.target.value)}><option value="">— shared / none —</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+        <Field label="Engine container (optional)"><select value={f.instance_id} onChange={(e) => set("instance_id", e.target.value)}><option value="">—</option>{engines.map((d) => <option key={d.id} value={d.id}>{label(d)}</option>)}</select></Field>
+        <div className="form-section">Applications using this database</div>
+        <div className="full"><ChipPicker options={(instances || []).filter((d) => d.service_type !== "database").map((d) => ({ value: d.id, label: label(d) }))} value={f.connection_ids} onChange={(v) => set("connection_ids", v)} empty="No application instances recorded yet." /></div>
+        <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
+      </form>
+    </Modal>
   );
 }
 
@@ -222,32 +382,35 @@ function ClientServices({ clientId }: { clientId: number }) {
 
 // ---------------------------------------------------------------- template wizard
 
-interface WServer { name: string; role: string; private_ip: string; public_ip: string; vpn_ip: string; ssh_user: string }
+interface WServer { name: string; roles: string[]; private_ip: string; public_ip: string; vpn_ip: string; ssh_user: string }
 interface WService { on: boolean; server_index: number; application: string; component: string; service_type: string; port: string }
 
-const ROLES = ["proxy", "application", "database", "combined", "storage", "monitoring", "other"];
-
 function preset(t: string, code: string): { servers: WServer[]; services: WService[] } {
-  const srv = (suffix: string, role: string): WServer => ({ name: `${code}-${suffix}`, role, private_ip: "", public_ip: "", vpn_ip: "", ssh_user: "ubuntu" });
+  const srv = (suffix: string, roles: string[]): WServer => ({ name: `${code}-${suffix}`, roles, private_ip: "", public_ip: "", vpn_ip: "", ssh_user: "ubuntu" });
   const svc = (i: number, application: string, component: string, service_type: string, port: number | ""): WService =>
     ({ on: true, server_index: i, application, component, service_type, port: String(port) });
   if (t === "single") return {
-    servers: [srv("srv-01", "combined")],
+    servers: [srv("srv-01", ["proxy", "frontend", "application", "worker", "database", "cache"])],
     services: [svc(0, "Nginx", "Nginx", "proxy", 443), svc(0, `${code} UI`, "UI", "ui", 3000), svc(0, `${code} API`, "API", "api", 8080),
       svc(0, "PostgreSQL", "PostgreSQL", "database", 5432), svc(0, "Redis", "Redis", "cache", 6379)],
   };
   if (t === "three_tier") return {
-    servers: [srv("web-01", "proxy"), srv("app-01", "application"), srv("db-01", "database")],
+    servers: [srv("web-01", ["proxy", "frontend"]), srv("app-01", ["application", "worker"]), srv("db-01", ["database"])],
     services: [svc(0, "Nginx", "Nginx", "proxy", 443), svc(1, `${code} UI`, "UI", "ui", 3000), svc(1, `${code} API`, "API", "api", 8080),
       svc(1, "Redis", "Redis", "cache", 6379), svc(1, "RabbitMQ", "RabbitMQ", "queue", 5672), svc(1, "MinIO", "MinIO", "storage", 9000),
       svc(1, "Portainer", "Portainer", "monitoring", 9443), svc(2, "PostgreSQL", "PostgreSQL", "database", 5432)],
   };
   if (t === "shared_db") return {
-    servers: [srv("web-01", "proxy"), srv("app-01", "application"), srv("app-02", "application"), srv("db-shared", "database")],
+    servers: [srv("web-01", ["proxy"]), srv("app-01", ["application"]), srv("app-02", ["application"]), srv("db-shared", ["database", "shared"])],
     services: [svc(0, "Nginx", "Nginx", "proxy", 443), svc(1, `${code} API`, "API (node 1)", "api", 8080), svc(2, `${code} API`, "API (node 2)", "api", 8080),
       svc(3, "PostgreSQL", "PostgreSQL (shared)", "database", 5432)],
   };
-  return { servers: [srv("srv-01", "combined")], services: [] };
+  if (t === "multi_server") return {
+    servers: [srv("web-01", ["proxy", "frontend"]), srv("app-01", ["application", "worker"]), srv("db-01", ["database"]), srv("cache-01", ["cache"])],
+    services: [svc(0, "Nginx", "Nginx", "proxy", 443), svc(0, `${code} UI`, "UI", "ui", 3000), svc(1, `${code} API`, "API", "api", 8080),
+      svc(1, `${code} Worker`, "Worker", "worker", ""), svc(2, "PostgreSQL", "PostgreSQL", "database", 5432), svc(3, "Redis", "Redis", "cache", 6379)],
+  };
+  return { servers: [srv("srv-01", [])], services: [] };
 }
 
 /** proxy → ui/api; ui → api; api/worker → database/cache/queue/storage (same environment group) */
@@ -266,6 +429,7 @@ function autoDeps(services: WService[]) {
 function TemplateWizard({ client, onDone }: { client: Client; onDone: () => void }) {
   const { toast } = useUi();
   const lk = useLookups();
+  const roleOptions = lk.serverRoles.map((r) => ({ value: r.code, label: r.name }));
   const code = (client.code || client.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "client";
   const [tpl, setTpl] = useState<string>(client.architecture_type === "custom" ? "three_tier" : client.architecture_type);
   const [env, setEnv] = useState("");
@@ -273,12 +437,13 @@ function TemplateWizard({ client, onDone }: { client: Client; onDone: () => void
   const [busy, setBusy] = useState(false);
 
   const choose = (t: string) => { setTpl(t); setPlan(preset(t, code)); };
-  const setSrv = (i: number, k: keyof WServer, v: string) => setPlan((p) => ({ ...p, servers: p.servers.map((s, j) => (j === i ? { ...s, [k]: v } : s)) }));
+  const setSrv = (i: number, k: keyof WServer, v: string | string[]) => setPlan((p) => ({ ...p, servers: p.servers.map((s, j) => (j === i ? { ...s, [k]: v } : s)) }));
   const setSvc = (i: number, k: keyof WService, v: string | boolean | number) => setPlan((p) => ({ ...p, services: p.services.map((s, j) => (j === i ? { ...s, [k]: v } : s)) }));
 
   const submit = async () => {
     const envId = Number(env || lk.environments[0]?.id);
     if (!envId) return toast("Pick an environment", true);
+    if (servers.some((s) => !s.roles.length)) return toast("Give every server at least one role", true);
     const active = services.filter((s) => s.on && s.application && s.component);
     setBusy(true);
     try {
@@ -300,6 +465,7 @@ function TemplateWizard({ client, onDone }: { client: Client; onDone: () => void
   const tiles: [string, string, string][] = [
     ["single", "A · Single server", "Nginx, UI, API, PostgreSQL, Redis on one box"],
     ["three_tier", "B · Three-tier", "Separate web/proxy, application and database servers"],
+    ["multi_server", "B2 · Multi-server", "Nginx + UI, API + workers, PostgreSQL and Redis on four servers"],
     ["shared_db", "C · Shared database", "Several app servers sharing one database server"],
     ["custom", "D · Custom", "Start empty and add what you need"],
   ];
@@ -319,14 +485,14 @@ function TemplateWizard({ client, onDone }: { client: Client; onDone: () => void
           <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>Environment
             <select value={env} onChange={(e) => setEnv(e.target.value)} style={{ width: 160 }}>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
           </label>
-          <button className="btn sm" onClick={() => setPlan((p) => ({ ...p, servers: [...p.servers, { name: `${code}-srv-${p.servers.length + 1}`, role: "application", private_ip: "", public_ip: "", vpn_ip: "", ssh_user: "ubuntu" }] }))}>+ Server</button>
+          <button className="btn sm" onClick={() => setPlan((p) => ({ ...p, servers: [...p.servers, { name: `${code}-srv-${p.servers.length + 1}`, roles: ["application"], private_ip: "", public_ip: "", vpn_ip: "", ssh_user: "ubuntu" }] }))}>+ Server</button>
         </div>
         <div className="table-wrap"><table className="tbl">
-          <thead><tr><th>#</th><th>Name</th><th>Role</th><th>Private IP</th><th>Public IP</th><th>VPN / NetBird IP</th><th>SSH user</th><th /></tr></thead>
+          <thead><tr><th>#</th><th>Name</th><th>Roles</th><th>Private IP</th><th>Public IP</th><th>VPN / NetBird IP</th><th>SSH user</th><th /></tr></thead>
           <tbody>{servers.map((s, i) => (
             <tr key={i}><td>{i + 1}</td>
               <td><input value={s.name} onChange={(e) => setSrv(i, "name", e.target.value)} /></td>
-              <td><select value={s.role} onChange={(e) => setSrv(i, "role", e.target.value)}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select></td>
+              <td style={{ minWidth: 260 }}><ChipPicker options={roleOptions} value={s.roles} onChange={(v) => setSrv(i, "roles", v)} /></td>
               <td><input className="mono" placeholder="10.0.0.10" value={s.private_ip} onChange={(e) => setSrv(i, "private_ip", e.target.value)} /></td>
               <td><input className="mono" value={s.public_ip} onChange={(e) => setSrv(i, "public_ip", e.target.value)} /></td>
               <td><input className="mono" placeholder="100.x.x.x" value={s.vpn_ip} onChange={(e) => setSrv(i, "vpn_ip", e.target.value)} /></td>

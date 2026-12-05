@@ -4,7 +4,7 @@ import { ClientChip, Empty, EnvBadge, Field, HealthBadge, Modal, fmtDate, useUi 
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useDebounced, useLoad, useLookups } from "../lib/hooks";
-import type { Client, Domain, Server } from "../lib/types";
+import type { Client, Deployment, Domain, Route, Server } from "../lib/types";
 
 export function Domains() {
   return (
@@ -22,6 +22,7 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
   const dq = useDebounced(q);
   const { data, reload } = useLoad(() => api.get<Domain[]>("/domains", { client_id: clientId, q: dq }), [clientId, dq]);
   const [editing, setEditing] = useState<Domain | "new" | null>(null);
+  const [routing, setRouting] = useState<Domain | null>(null);
 
   const remove = async (d: Domain) => {
     if (!(await confirm(`Delete domain ${d.name}?`))) return;
@@ -41,17 +42,19 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
       </div>
       <div className="table-wrap">
         <table className="tbl">
-          <thead><tr><th>Domain</th>{!clientId && <th>Client</th>}<th>Record</th><th>Server</th><th>Env</th><th>DNS / SSL</th><th>Status</th><th /></tr></thead>
+          <thead><tr><th>Domain</th>{!clientId && <th>Client</th>}<th>Record</th><th>Entry server (Nginx)</th><th>Routes to</th><th>Env</th><th>DNS / SSL</th><th>Status</th><th /></tr></thead>
           <tbody>{data?.map((d) => (
             <tr key={d.id}>
               <td><b>🌐 {d.name}</b>{d.purpose && <div className="small muted">{d.purpose}</div>}</td>
               {!clientId && <td><ClientChip client={d.client} /></td>}
               <td className="mono small">{d.record_type} → {d.target || "—"}</td>
               <td>{d.server?.name || "—"}</td>
+              <td className="small">{d.routes.map((r) => <div key={r.id} className="mono">{r.path} → {r.upstream_instance_label || r.upstream_server?.name || "?"}{r.upstream_port ? ` :${r.upstream_port}` : ""}</div>)}{!d.routes.length && <span className="muted">—</span>}</td>
               <td>{d.environment ? <EnvBadge env={d.environment} /> : "—"}</td>
               <td className="small">{d.dns_provider || "—"} / {d.ssl_provider || "—"}{d.ssl_expires_at && <div className="muted">SSL until {fmtDate(d.ssl_expires_at)}</div>}</td>
               <td><HealthBadge status={d.health_status} detail={d.health_detail} at={d.health_checked_at} /></td>
               <td className="right nowrap">
+                {can("clients.update") && <button className="icon-btn" title="Nginx routes" onClick={() => setRouting(d)}>🔀</button>}
                 {can("clients.update") && <button className="icon-btn" onClick={() => setEditing(d)}>✎</button>}
                 {can("clients.delete") && <button className="icon-btn" onClick={() => remove(d)}>🗑</button>}
               </td>
@@ -60,6 +63,7 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
         </table>
         {data && !data.length && <Empty>No domains recorded.</Empty>}
       </div>
+      {routing && <RoutesModal domain={routing} onClose={() => { setRouting(null); reload(); }} />}
       {editing && <DomainForm initial={editing === "new" ? null : editing} clientId={clientId} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
     </div>
   );
@@ -90,13 +94,13 @@ function DomainForm({ initial, clientId, onClose, onSaved }: { initial: Domain |
       toast((e as Error).message, true);
     }
   };
-  const visible = servers?.filter((s) => !f.client_id || s.client?.id === +f.client_id) || [];
+  const visible = servers?.filter((s) => !f.client_id || !s.clients.length || s.clients.some((c) => c.id === +f.client_id)) || [];
   return (
     <Modal title={initial ? `Edit ${initial.name}` : "Add domain"} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="df">Save</button></>}>
       <form id="df" className="form-grid" onSubmit={submit}>
         <Field label="Domain" required full><input required className="mono" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="shop.snitch.com" /></Field>
         <Field label="Client"><select value={f.client_id} onChange={(e) => set("client_id", e.target.value)}><option value="">—</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-        <Field label="Points to server"><select value={f.server_id} onChange={(e) => set("server_id", e.target.value)}><option value="">—</option>{visible.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.environment.name})</option>)}</select></Field>
+        <Field label="Entry server (Nginx / proxy)"><select value={f.server_id} onChange={(e) => set("server_id", e.target.value)}><option value="">—</option>{visible.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.environment.name})</option>)}</select></Field>
         <Field label="Record type"><select value={f.record_type} onChange={(e) => set("record_type", e.target.value)}>{["A", "AAAA", "CNAME", "ALIAS", "MX", "TXT", "NS", "SRV", "OTHER"].map((r) => <option key={r}>{r}</option>)}</select></Field>
         <Field label="Target (IP / host)"><input className="mono" value={f.target} onChange={(e) => set("target", e.target.value)} placeholder="auto from server's public IP" /></Field>
         <Field label="Environment"><select value={f.environment_id} onChange={(e) => set("environment_id", e.target.value)}><option value="">auto from server</option>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
@@ -106,6 +110,55 @@ function DomainForm({ initial, clientId, onClose, onSaved }: { initial: Domain |
         <Field label="Purpose" full><input value={f.purpose} onChange={(e) => set("purpose", e.target.value)} placeholder="Customer storefront / admin panel / API" /></Field>
         <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </form>
+    </Modal>
+  );
+}
+
+/** Shared Nginx: the domain's entry server sends each path to an upstream application/server and port. */
+function RoutesModal({ domain, onClose }: { domain: Domain; onClose: () => void }) {
+  const { toast } = useUi();
+  const { data: list, reload } = useLoad(() => api.get<Domain[]>("/domains", { q: domain.name }).then((ds) => ds.find((x) => x.id === domain.id)?.routes || []), [domain.id]);
+  const { data: instances } = useLoad(() => api.get<Deployment[]>("/deployments").catch(() => [] as Deployment[]));
+  const { data: servers } = useLoad(() => api.get<Server[]>("/servers"));
+  const blank = { path: "/", upstream_instance_id: "", upstream_server_id: "", upstream_port: "", notes: "" };
+  const [f, setF] = useState(blank);
+  const [editId, setEditId] = useState<number | null>(null);
+  const label = (d: Deployment) => `${d.application.name} / ${d.component}${d.client ? ` [${d.client.name}]` : ""}${d.server ? ` @ ${d.server.name}` : ""}${d.port ? ` :${d.port}` : ""}`;
+  const save = async () => {
+    const body = { path: f.path || "/", upstream_instance_id: f.upstream_instance_id ? +f.upstream_instance_id : null,
+      upstream_server_id: f.upstream_server_id ? +f.upstream_server_id : null, upstream_port: f.upstream_port ? +f.upstream_port : null, notes: f.notes || null };
+    try {
+      if (editId) await api.put(`/domain-routes/${editId}`, body);
+      else await api.post(`/domains/${domain.id}/routes`, body);
+      setF(blank); setEditId(null); reload();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const edit = (r: Route) => {
+    setEditId(r.id);
+    setF({ path: r.path, upstream_instance_id: r.upstream_instance_id ? String(r.upstream_instance_id) : "", upstream_server_id: r.upstream_server ? String(r.upstream_server.id) : "", upstream_port: r.upstream_port ? String(r.upstream_port) : "", notes: r.notes || "" });
+  };
+  const del = (id: number) => api.del(`/domain-routes/${id}`).then(reload).catch((e) => toast(e.message, true));
+  return (
+    <Modal wide title={`🔀 Routing — ${domain.name}`} onClose={onClose}>
+      <p className="small muted" style={{ marginTop: 0 }}>Entry server: <b>{domain.server?.name || "not set"}</b>. Each route says where Nginx sends a path: an application container (its server and port fill in) or a server and port.</p>
+      <table className="tbl">
+        <thead><tr><th>Path</th><th>Upstream</th><th>Port</th><th>Notes</th><th /></tr></thead>
+        <tbody>{list?.map((r) => (
+          <tr key={r.id}><td className="mono">{r.path}</td><td>{r.upstream_instance_label || r.upstream_server?.name || "—"}</td><td className="mono">{r.upstream_port ?? "—"}</td><td className="small">{r.notes}</td>
+            <td className="right nowrap"><button className="icon-btn" onClick={() => edit(r)}>✎</button><button className="icon-btn" onClick={() => del(r.id)}>🗑</button></td></tr>
+        ))}</tbody>
+      </table>
+      {list && !list.length && <Empty>No routes yet.</Empty>}
+      <div className="form-grid" style={{ marginTop: 12 }}>
+        <Field label="Path"><input className="mono" value={f.path} onChange={(e) => setF({ ...f, path: e.target.value })} placeholder="/ or /api" /></Field>
+        <Field label="Upstream application"><select value={f.upstream_instance_id} onChange={(e) => setF({ ...f, upstream_instance_id: e.target.value })}><option value="">—</option>{instances?.map((d) => <option key={d.id} value={d.id}>{label(d)}</option>)}</select></Field>
+        <Field label="…or upstream server"><select value={f.upstream_server_id} onChange={(e) => setF({ ...f, upstream_server_id: e.target.value })}><option value="">—</option>{servers?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+        <Field label="Backend port"><input type="number" min={1} max={65535} value={f.upstream_port} onChange={(e) => setF({ ...f, upstream_port: e.target.value })} placeholder="from the application" /></Field>
+        <Field label="Notes" full><input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        <div className="full row"><span className="spacer" />{editId && <button className="btn" onClick={() => { setEditId(null); setF(blank); }}>Cancel edit</button>}<button className="btn primary" onClick={save}>{editId ? "Save route" : "+ Add route"}</button></div>
+      </div>
     </Modal>
   );
 }

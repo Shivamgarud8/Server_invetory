@@ -93,6 +93,7 @@ DEFAULT_ENVIRONMENTS = [
     ("UAT", "#2563eb", 30, False),
     ("TEST", "#7c3aed", 40, False),
     ("DEV", "#059669", 50, False),
+    ("SIMULATION", "#6b7280", 60, False),
 ]
 
 DEFAULT_CREDENTIAL_TYPES = [

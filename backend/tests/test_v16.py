@@ -43,11 +43,11 @@ def test_client_template_architecture(admin):
     body = {
         "template": "three_tier",
         "servers": [
-            {"name": "snitch-proxy", "role": "proxy", "environment_id": envs["PROD"], "public_ip": "52.1.1.1",
+            {"name": "snitch-proxy", "roles": ["proxy"], "environment_id": envs["PROD"], "public_ip": "52.1.1.1",
              "private_ip": "10.10.0.10"},
-            {"name": "snitch-app", "role": "application", "environment_id": envs["PROD"], "private_ip": "10.10.0.11",
+            {"name": "snitch-app", "roles": ["application", "worker"], "environment_id": envs["PROD"], "private_ip": "10.10.0.11",
              "vpn_ip": "100.64.0.11"},
-            {"name": "snitch-db", "role": "database", "environment_id": envs["PROD"], "private_ip": "10.10.0.12"},
+            {"name": "snitch-db", "roles": ["database"], "environment_id": envs["PROD"], "private_ip": "10.10.0.12"},
         ],
         "services": [
             {"server_index": 0, "application": "Nginx", "component": "Reverse proxy", "service_type": "proxy", "port": 443},
@@ -169,8 +169,10 @@ def test_backup_export_bundle_restore(admin):
     assert r.json()["stats"]["servers_created"] == 3 and r.json()["stats"]["secrets_restored"] == 1
 
     srv = {s["name"]: s for s in admin.get("/api/servers").json()}
-    assert srv["snitch-app"]["client"]["name"] == "Snitch"
+    assert [c["name"] for c in srv["snitch-app"]["clients"]] == ["Snitch"]
+    assert srv["snitch-app"]["roles"] == ["application", "worker"]
     assert {n["ip_type"] for n in srv["snitch-app"]["networks"]} == {"private", "vpn"}
+    assert srv["snitch-app"]["primary_ip"] == "10.10.0.11"
     cred = admin.get("/api/credentials", params={"q": "snitch-db postgres"}).json()[0]
     assert admin.post(f"/api/credentials/{cred['id']}/reveal", json={"purpose": "view"}).json()["password"] == "Pw-7!rotated"
     cid = ids(admin, "/api/clients")["Snitch"]

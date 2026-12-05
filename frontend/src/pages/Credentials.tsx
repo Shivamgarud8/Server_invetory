@@ -300,8 +300,8 @@ function CredentialForm({ initial, defaultClientId, onClose, onSaved }: { initia
     setF((p) => ({
       ...p, server_id: id,
       environment_id: s ? String(s.environment.id) : p.environment_id,
-      client_id: p.client_id || (s?.client ? String(s.client.id) : ""),
-      host: p.host || (s?.networks.find((n) => n.ip_type === "private")?.ip_address ?? s?.networks[0]?.ip_address ?? "").split("/")[0],
+      client_id: p.client_id || (s?.clients.length === 1 ? String(s.clients[0].id) : ""),
+      host: p.host || (s?.primary_ip ?? ""),
       name: p.name || (s ? `${s.name} ` : ""),
     }));
   };

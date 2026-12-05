@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { copyText } from "../components/PasswordGenerator";
-import { ClientChip, Empty, EnvBadge, Field, HealthBadge, Modal, StatusBadge, TagChips, TagPicker, useUi } from "../components/ui";
+import { ChipPicker, ClientChips, Empty, EnvBadge, Field, HealthBadge, Modal, RoleChips, SharedBadge, StatusBadge, TagChips, TagPicker, useUi } from "../components/ui";
 import { api, download } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useDebounced, useLoad, useLookups } from "../lib/hooks";
@@ -15,7 +15,14 @@ export function ipOf(s: Server, type: Network["ip_type"]) {
   return s.networks.filter((n) => n.ip_type === type).map((n) => n.ip_address.split("/")[0]).join(", ");
 }
 
-export const SERVER_ROLES = ["application", "database", "proxy", "combined", "storage", "monitoring", "other"];
+export const IP_TYPE_LABEL: Record<Network["ip_type"], string> = {
+  public: "Public IP", private: "Private IP", vpn: "VPN / NetBird IP", additional: "Additional IP",
+};
+
+export function useRoleNames() {
+  const lk = useLookups();
+  return Object.fromEntries(lk.serverRoles.map((r) => [r.code, r.name]));
+}
 
 export function Servers({ clientId, embedded }: { clientId?: number; embedded?: boolean } = {}) {
   const { can } = useAuth();
@@ -28,9 +35,11 @@ export function Servers({ clientId, embedded }: { clientId?: number; embedded?: 
   const [status, setStatus] = useState("");
   const [tag, setTag] = useState("");
   const [client, setClient] = useState(clientId ? String(clientId) : sp.get("client_id") || "");
+  const [role, setRole] = useState(sp.get("role") || "");
+  const roleNames = useRoleNames();
   const dq = useDebounced(q);
-  const params = { q: dq, environment_id: env, status, tag_id: tag, client_id: client };
-  const { data, reload } = useLoad(() => api.get<Server[]>("/servers", params), [dq, env, status, tag, client]);
+  const params = { q: dq, environment_id: env, status, tag_id: tag, client_id: client, role };
+  const { data, reload } = useLoad(() => api.get<Server[]>("/servers", params), [dq, env, status, tag, client, role]);
   const { data: clients } = useLoad(() => (embedded ? Promise.resolve([] as Client[]) : api.get<Client[]>("/clients").catch(() => [])));
   const [editing, setEditing] = useState<Server | "new" | null>(null);
   const [checking, setChecking] = useState(false);
@@ -67,28 +76,28 @@ export function Servers({ clientId, embedded }: { clientId?: number; embedded?: 
           <select value={env} onChange={(e) => setEnv(e.target.value)}><option value="">All environments</option>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
           <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Any status</option>{SERVER_STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
           <select value={tag} onChange={(e) => setTag(e.target.value)}><option value="">All tags</option>{lk.tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+          <select value={role} onChange={(e) => setRole(e.target.value)}><option value="">All roles</option><option value="none">⚠ No role yet</option>{lk.serverRoles.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}</select>
           <span className="spacer" />
           <span className="muted small" style={{ alignSelf: "center" }}>{data?.length ?? 0} servers</span>
         </div>
         <div className="table-wrap">
           <table className="tbl">
-            <thead><tr><th>Server</th>{!embedded && <th>Client</th>}<th>Env</th><th>Role</th><th>Private IP</th><th>VPN / Public</th><th>CPU / RAM / Disk</th><th>OS</th><th>Docker</th><th>Reachability</th><th>Status</th></tr></thead>
+            <thead><tr><th>Server</th>{!embedded && <th>Clients</th>}<th>Env</th><th>Roles</th><th>Primary IP</th><th>Private / VPN / Public</th><th>CPU / RAM / Disk</th><th>OS</th><th>Reachability</th><th>Status</th></tr></thead>
             <tbody>
               {data?.map((s) => (
                 <tr key={s.id} className="clickable" onClick={() => nav(`/servers/${s.id}`)}>
                   <td><b>{s.name}</b>{s.tags.length > 0 && <div style={{ marginTop: 3 }}><TagChips tags={s.tags} /></div>}</td>
-                  {!embedded && <td><ClientChip client={s.client} /></td>}
+                  {!embedded && <td><ClientChips clients={s.clients} /><div style={{ marginTop: 3 }}><SharedBadge shared={s.shared} count={s.clients.length} /></div></td>}
                   <td><EnvBadge env={s.environment} /></td>
-                  <td className="small"><span className="badge gray">{s.role}</span><div className="muted">{s.server_type}</div></td>
-                  <td className="mono">{ipOf(s, "private") || <span className="muted">—</span>}</td>
-                  <td className="mono small">{ipOf(s, "vpn") || "—"}<div>{ipOf(s, "public") || "—"}</div></td>
+                  <td className="small"><RoleChips roles={s.roles} names={roleNames} />{s.server_type && <div className="muted">{s.server_type}</div>}</td>
+                  <td className="mono">{s.primary_ip || <span className="muted">—</span>}</td>
+                  <td className="mono small">{ipOf(s, "private") || "—"}<div>{ipOf(s, "vpn") || "—"}</div><div>{ipOf(s, "public") || "—"}</div></td>
                   <td className="small nowrap">
                     {s.spec?.cpu_cores ?? "–"} vCPU · {s.spec?.ram_gb != null ? `${+s.spec.ram_gb} GB` : "–"} · {s.spec?.disk_gb != null ? `${+s.spec.disk_gb} GB` : "–"}
                     {s.spec?.disk_usage_pct != null && <div className="bar" style={{ marginTop: 4, width: 120 }} title={`Disk ${+s.spec.disk_usage_pct}% used`}>
                       <div style={{ width: `${s.spec.disk_usage_pct}%`, background: +s.spec.disk_usage_pct > 85 ? "var(--danger)" : +s.spec.disk_usage_pct > 70 ? "var(--warn)" : "var(--ok)" }} /></div>}
                   </td>
-                  <td className="small">{[s.os_name, s.os_version].filter(Boolean).join(" ") || "—"}</td>
-                  <td className="mono small">{s.docker_version || "—"}</td>
+                  <td className="small">{[s.os_name, s.os_version].filter(Boolean).join(" ") || "—"}{s.docker_version && <div className="mono muted">docker {s.docker_version}</div>}</td>
                   <td><HealthBadge status={s.health_status} detail={s.health_detail} at={s.health_checked_at} /></td>
                   <td><StatusBadge status={s.status} /></td>
                 </tr>
@@ -106,16 +115,16 @@ export function Servers({ clientId, embedded }: { clientId?: number; embedded?: 
 const FACTS_CMD = `. /etc/os-release; echo "hostname=$(hostname -f)"; echo "os_name=$NAME"; echo "os_version=$VERSION_ID"; echo "kernel=$(uname -r)"; echo "arch=$(uname -m)"; echo "cpu=$(nproc)"; echo "ram_gb=$(awk '/MemTotal/{printf "%.0f",$2/1048576}' /proc/meminfo)"; echo "disk_gb=$(df -BG --output=size / | tail -1 | tr -dc 0-9)"; echo "disk_pct=$(df --output=pcent / | tail -1 | tr -dc 0-9)"; echo "docker=$(docker version --format '{{.Server.Version}}' 2>/dev/null)"; echo "compose=$(docker compose version --short 2>/dev/null)"; echo "ips=$(hostname -I)"`;
 
 interface SF {
-  name: string; hostname: string; environment_id: string; client_id: string; role: string; server_type: string; provider: string; location: string;
+  name: string; hostname: string; environment_id: string; client_ids: number[]; roles: string[]; server_type: string; provider: string; location: string;
   ssh_user: string; ssh_port: string; ssh_auth_method: string; ssh_key_ref: string; mount_points: string; exposed_ports: string;
   firewall_notes: string; backup_policy: string; recovery_instructions: string;
   os_name: string; os_version: string; kernel_version: string; architecture: string; docker_version: string;
   compose_version: string; status: string; owner: string; purpose: string; notes: string;
   cpu_cores: string; ram_gb: string; disk_gb: string; disk_usage_pct: string;
-  networks: { ip_type: Network["ip_type"]; ip_address: string; label: string }[]; tag_ids: number[];
+  networks: { ip_type: Network["ip_type"]; ip_address: string; label: string; is_primary: boolean }[]; tag_ids: number[];
 }
 
-const TEXT_FIELDS = ["name", "hostname", "server_type", "role", "provider", "location", "os_name", "os_version", "kernel_version", "architecture",
+const TEXT_FIELDS = ["name", "hostname", "server_type", "provider", "location", "os_name", "os_version", "kernel_version", "architecture",
   "docker_version", "compose_version", "status", "owner", "purpose", "notes", "ssh_user", "ssh_auth_method", "ssh_key_ref", "mount_points",
   "exposed_ports", "firewall_notes", "backup_policy", "recovery_instructions"] as const;
 
@@ -130,7 +139,7 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
   const [factsText, setFactsText] = useState("");
   const [f, setF] = useState<SF>(() => ({
     name: initial?.name || "", hostname: initial?.hostname || "", environment_id: String(initial?.environment.id || ""),
-    client_id: String(initial?.client?.id || defaultClientId || ""), role: initial?.role || "combined",
+    client_ids: initial ? initial.clients.map((c) => c.id) : defaultClientId ? [defaultClientId] : [], roles: initial?.roles || [],
     ssh_user: initial?.ssh_user || "", ssh_port: initial?.ssh_port ? String(initial.ssh_port) : "22", ssh_auth_method: initial?.ssh_auth_method || "",
     ssh_key_ref: initial?.ssh_key_ref || "", mount_points: initial?.mount_points || "", exposed_ports: initial?.exposed_ports || "",
     firewall_notes: initial?.firewall_notes || "", backup_policy: initial?.backup_policy || "", recovery_instructions: initial?.recovery_instructions || "",
@@ -141,7 +150,7 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
     cpu_cores: initial?.spec?.cpu_cores != null ? String(initial.spec.cpu_cores) : "", ram_gb: initial?.spec?.ram_gb != null ? String(+initial.spec.ram_gb) : "",
     disk_gb: initial?.spec?.disk_gb != null ? String(+initial.spec.disk_gb) : "",
     disk_usage_pct: initial?.spec?.disk_usage_pct != null ? String(+initial.spec.disk_usage_pct) : "",
-    networks: initial?.networks.map((n) => ({ ip_type: n.ip_type, ip_address: n.ip_address.replace(/\/(32|128)$/, ""), label: n.label || "" })) || [{ ip_type: "private", ip_address: "", label: "" }],
+    networks: initial?.networks.map((n) => ({ ip_type: n.ip_type, ip_address: n.ip_address.replace(/\/(32|128)$/, ""), label: n.label || "", is_primary: n.is_primary })) || [],
     tag_ids: initial?.tags.map((t) => t.id) || [],
   }));
   const set = (k: keyof SF, v: SF[keyof SF]) => setF((p) => ({ ...p, [k]: v }));
@@ -159,7 +168,7 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
       kernel_version: kv.kernel || p.kernel_version, architecture: kv.arch || p.architecture, cpu_cores: kv.cpu || p.cpu_cores,
       ram_gb: kv.ram_gb || p.ram_gb, disk_gb: kv.disk_gb || p.disk_gb, disk_usage_pct: kv.disk_pct || p.disk_usage_pct,
       docker_version: kv.docker || p.docker_version, compose_version: kv.compose || p.compose_version,
-      networks: ips.length && !p.networks.some((n) => n.ip_address) ? ips.map((ip) => ({ ip_type: "private" as const, ip_address: ip, label: "" })) : p.networks,
+      networks: ips.length && !p.networks.some((n) => n.ip_address) ? ips.map((ip) => ({ ip_type: (ip.startsWith("100.") ? "vpn" : "private") as Network["ip_type"], ip_address: ip, label: ip.startsWith("100.") ? "NetBird" : "", is_primary: false })) : p.networks,
     }));
     setFacts(false);
     toast("Server facts applied — review before saving");
@@ -170,7 +179,7 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
     setBusy(true);
     const num = (v: string) => (v === "" ? null : +v);
     const body = {
-      ...f, environment_id: +f.environment_id, client_id: f.client_id ? +f.client_id : null, ssh_port: f.ssh_port ? +f.ssh_port : null,
+      ...f, environment_id: +f.environment_id, ssh_port: f.ssh_port ? +f.ssh_port : null,
       spec: { cpu_cores: num(f.cpu_cores), ram_gb: num(f.ram_gb), disk_gb: num(f.disk_gb), disk_usage_pct: num(f.disk_usage_pct) },
       networks: f.networks.filter((n) => n.ip_address.trim()).map((n) => ({ ...n, label: n.label || null })),
     };
@@ -187,6 +196,7 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
 
   const netSet = (i: number, k: "ip_type" | "ip_address" | "label", v: string) =>
     set("networks", f.networks.map((n, j) => (j === i ? { ...n, [k]: v } : n)));
+  const setPrimary = (i: number) => set("networks", f.networks.map((n, j) => ({ ...n, is_primary: j === i })));
 
   return (
     <Modal wide title={initial ? `Edit ${initial.name}` : "Add server"} onClose={onClose}
@@ -201,41 +211,52 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
         <div className="form-section" style={{ borderTop: 0, marginTop: 0, paddingTop: 0 }}>Server details</div>
         <Field label="Server name" required><input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="srv-p-03-db" /></Field>
         <Field label="Hostname"><input value={f.hostname} onChange={(e) => set("hostname", e.target.value)} /></Field>
-        <Field label="Client">
-          <select value={f.client_id} onChange={(e) => set("client_id", e.target.value)}>
-            <option value="">— None —</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </Field>
         <Field label="Environment" required>
           <select required value={f.environment_id} onChange={(e) => set("environment_id", e.target.value)}>
             <option value="">Select…</option>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
         </Field>
-        <Field label="Role" required>
-          <select value={f.role} onChange={(e) => set("role", e.target.value)}>{SERVER_ROLES.map((r) => <option key={r}>{r}</option>)}</select>
-        </Field>
-        <Field label="Server type" required>
-          <input required list="server-types" value={f.server_type} onChange={(e) => set("server_type", e.target.value)} />
+        <Field label="Server type (free text)">
+          <input list="server-types" value={f.server_type} onChange={(e) => set("server_type", e.target.value)} />
           <datalist id="server-types">{SERVER_TYPES.map((t) => <option key={t} value={t} />)}</datalist>
         </Field>
         <Field label="Provider"><input value={f.provider} onChange={(e) => set("provider", e.target.value)} placeholder="AWS, Azure, Hetzner, On-prem…" /></Field>
         <Field label="Location"><input value={f.location} onChange={(e) => set("location", e.target.value)} placeholder="ap-south-1 / Mumbai DC" /></Field>
         <Field label="Status"><select value={f.status} onChange={(e) => set("status", e.target.value)}>{SERVER_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></Field>
         <Field label="Owner"><input value={f.owner} onChange={(e) => set("owner", e.target.value)} /></Field>
+        <Field label="Description" full><input value={f.purpose} onChange={(e) => set("purpose", e.target.value)} placeholder="What this server is for — e.g. PostgreSQL / Redis / RabbitMQ / MinIO" /></Field>
 
-        <div className="form-section">Network</div>
+        <div className="form-section">Roles</div>
+        <div className="full">
+          <ChipPicker options={lk.serverRoles.map((r) => ({ value: r.code, label: r.name }))} value={f.roles} onChange={(v) => set("roles", v)} />
+          <p className="small muted" style={{ margin: "6px 0 0" }}>Pick every role this server plays — one server can be Nginx, API, worker and database at once. Add custom roles in Settings.</p>
+        </div>
+
+        <div className="form-section">Clients using this server</div>
+        <div className="full">
+          <ChipPicker options={(clients || []).map((c) => ({ value: c.id, label: c.name, color: c.color }))} value={f.client_ids} onChange={(v) => set("client_ids", v)} empty="No clients yet." />
+          <p className="small muted" style={{ margin: "6px 0 0" }}>Register the server once and link every client it serves. With more than one client it shows as <b>shared</b>.</p>
+        </div>
+
+        <div className="form-section">IP addresses (all optional)</div>
         <div className="full grid" style={{ gap: 8 }}>
           {f.networks.map((n, i) => (
             <div key={i} className="row">
-              <select value={n.ip_type} onChange={(e) => netSet(i, "ip_type", e.target.value)} style={{ width: 150 }}>
-                <option value="private">Private IP</option><option value="public">Public IP</option><option value="vpn">VPN / NetBird IP</option><option value="network">Network IP</option><option value="management">Management</option>
+              <select value={n.ip_type} onChange={(e) => netSet(i, "ip_type", e.target.value)} style={{ width: 170 }}>
+                {Object.entries(IP_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
               <input className="mono" placeholder="10.80.0.13" value={n.ip_address} onChange={(e) => netSet(i, "ip_address", e.target.value)} />
-              <input placeholder="Label (eth0, VPN…)" value={n.label} onChange={(e) => netSet(i, "label", e.target.value)} style={{ maxWidth: 200 }} />
-              <button type="button" className="icon-btn" onClick={() => set("networks", f.networks.filter((_, j) => j !== i))}>✕</button>
+              <input placeholder="Label (eth0, NetBird…)" value={n.label} onChange={(e) => netSet(i, "label", e.target.value)} style={{ maxWidth: 180 }} />
+              <label className="check nowrap" title="Main address used for SSH and checks"><input type="radio" name="primary-ip" checked={n.is_primary} onChange={() => setPrimary(i)} /> Primary</label>
+              <button type="button" className="icon-btn" aria-label="Remove IP" onClick={() => set("networks", f.networks.filter((_, j) => j !== i))}>✕</button>
             </div>
           ))}
-          <div><button type="button" className="btn sm" onClick={() => set("networks", [...f.networks, { ip_type: "private", ip_address: "", label: "" }])}>+ Add IP</button></div>
+          <div className="row wrap">
+            {(["private", "public", "vpn", "additional"] as const).map((t) => (
+              <button key={t} type="button" className="btn sm" onClick={() => set("networks", [...f.networks, { ip_type: t, ip_address: "", label: t === "vpn" ? "NetBird" : "", is_primary: false }])}>+ {IP_TYPE_LABEL[t]}</button>
+            ))}
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>Add only the addresses the server really has. If you don't mark a primary, the private IP is used, then VPN, then public.</p>
         </div>
 
         <div className="form-section">SSH access</div>
@@ -268,8 +289,7 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
         <Field label="Backup policy" full><textarea rows={2} value={f.backup_policy} onChange={(e) => set("backup_policy", e.target.value)} placeholder="Daily snapshot 02:00, 14 days" /></Field>
         <Field label="Recovery instructions" full><textarea rows={3} value={f.recovery_instructions} onChange={(e) => set("recovery_instructions", e.target.value)} placeholder="1. Launch from latest AMI… 2. Attach /data volume… 3. docker compose up -d" /></Field>
 
-        <div className="form-section">Purpose</div>
-        <Field label="Purpose" full><input value={f.purpose} onChange={(e) => set("purpose", e.target.value)} placeholder="PostgreSQL / Redis / RabbitMQ / MinIO" /></Field>
+        <div className="form-section">Notes & tags</div>
         <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
         <Field label="Tags" full><TagPicker all={lk.tags} value={f.tag_ids} onChange={(v) => set("tag_ids", v)} /></Field>
       </form>
@@ -285,7 +305,11 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
                 if (j.ssh_port != null) n.ssh_port = String(j.ssh_port);
                 const sp = j.spec || {};
                 for (const k of ["cpu_cores", "ram_gb", "disk_gb", "disk_usage_pct"] as const) if (sp[k] != null) n[k] = String(sp[k]);
-                if (Array.isArray(j.networks)) n.networks = j.networks.map((x: { ip_type?: string; ip_address: string; label?: string }) => ({ ip_type: (x.ip_type || "private") as Network["ip_type"], ip_address: String(x.ip_address), label: x.label || "" }));
+                if (Array.isArray(j.networks)) n.networks = j.networks.map((x: { ip_type?: string; ip_address: string; label?: string; is_primary?: boolean }) => {
+                  const known = ["public", "private", "vpn", "additional"].includes(x.ip_type || "");
+                  return { ip_type: (known ? x.ip_type : x.ip_type ? "additional" : "private") as Network["ip_type"], ip_address: String(x.ip_address), label: x.label || (known ? "" : x.ip_type || ""), is_primary: !!x.is_primary };
+                });
+                if (Array.isArray(j.roles)) n.roles = j.roles.map(String);
                 const env = lk.environments.find((e) => e.name === (j.environment?.name || j.environment));
                 if (env) n.environment_id = String(env.id);
                 return n;
@@ -297,7 +321,7 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
             }
           }}>Apply</button></>}>
           <p className="muted small" style={{ marginTop: 0 }}>Paste a server exported from this portal (server page → Export JSON) or an inventory entry. Fields are only filled into the form; nothing is saved until you click Save.</p>
-          <textarea className="mono" rows={14} value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'{"name": "snitch-app", "role": "application", "networks": [{"ip_type": "private", "ip_address": "10.10.0.11"}]}'} />
+          <textarea className="mono" rows={14} value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'{"name": "snitch-app", "roles": ["application"], "networks": [{"ip_type": "private", "ip_address": "10.10.0.11"}]}'} />
         </Modal>
       )}
 

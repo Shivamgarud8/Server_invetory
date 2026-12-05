@@ -9,7 +9,16 @@ from sqlalchemy.orm import Session
 from ..audit import audit
 from ..db import get_db
 from ..deps import Principal, require
-from ..models import Application, ApplicationVersion, Environment, Server, ServiceDependency, VersionHistory
+from ..models import (
+    Application,
+    ApplicationVersion,
+    Client,
+    Domain,
+    Environment,
+    Server,
+    ServiceDependency,
+    VersionHistory,
+)
 from ..schemas import (
     ApplicationIn,
     ApplicationOut,
@@ -55,10 +64,15 @@ def _check_refs(db: Session, p: Principal, body: DeploymentIn) -> None:
         srv = db.get(Server, body.server_id)
         if not srv or not p.can_env(srv.environment_id):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown server")
+    if body.client_id is not None and not db.get(Client, body.client_id):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown client")
+    if body.domain_id is not None and not db.get(Domain, body.domain_id):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown domain")
 
 
 def _label(d: ApplicationVersion) -> str:
-    return f"{d.application.name} / {d.component} @ {d.server.name if d.server else '-'} ({d.environment.name})"
+    who = f" [{d.client.name}]" if d.client else ""
+    return f"{d.application.name} / {d.component}{who} @ {d.server.name if d.server else '-'} ({d.environment.name})"
 
 
 # ---------------------------------------------------------------- applications
@@ -139,7 +153,7 @@ def _dep_query(p: Principal, q, environment_id, application_id, server_id, clien
     if server_id:
         stmt = stmt.where(ApplicationVersion.server_id == server_id)
     if client_id:
-        stmt = stmt.where(Server.client_id == client_id)
+        stmt = stmt.where(ApplicationVersion.client_id == client_id)
     if service_type:
         stmt = stmt.where(ApplicationVersion.service_type == service_type)
     return stmt.order_by(Application.name, ApplicationVersion.component, Server.name)
@@ -163,9 +177,10 @@ def export_deployments(
     deps = list(db.scalars(_dep_query(p, q, environment_id, application_id, server_id)).unique())
     audit(db, request, "VERSIONS_EXPORTED", p.user, details={"count": len(deps)})
     db.commit()
-    header = ["Application", "Component", "Server", "Environment", "Current Version", "Previous Version", "Image",
-              "Deployed", "Updated By", "Notes"]
-    rows = [[d.application.name, d.component, d.server.name if d.server else None, d.environment.name,
+    header = ["Application", "Component", "Client", "Container", "Server", "Environment", "Current Version",
+              "Previous Version", "Image", "Deployed", "Updated By", "Notes"]
+    rows = [[d.application.name, d.component, d.client.name if d.client else None, d.container_name,
+             d.server.name if d.server else None, d.environment.name,
              d.current_version, d.previous_version, d.image, d.deployed_at.isoformat(),
              d.updated_by.username if d.updated_by else None, d.notes] for d in deps]
     return csv_response("versions", header, rows)
@@ -207,6 +222,9 @@ def edit_deployment(dep_id: int, body: DeploymentIn, request: Request, db: Sessi
     d.port = body.port
     d.protocol = body.protocol
     d.health_url = body.health_url
+    d.client_id = body.client_id
+    d.container_name = body.container_name
+    d.domain_id = body.domain_id
     d.updated_by_id = p.user.id
     if body.current_version != old_version:
         d.previous_version = old_version

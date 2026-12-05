@@ -3,9 +3,9 @@ import { PageHead } from "../components/Layout";
 import { Field, Modal, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { invalidateLookups, useLoad } from "../lib/hooks";
-import type { CredentialType, Environment, Tag } from "../lib/types";
+import type { CredentialType, Environment, ServerRoleType, Tag } from "../lib/types";
 
-type Kind = "environments" | "tags" | "credential-types";
+type Kind = "environments" | "tags" | "credential-types" | "server-roles";
 
 export function SettingsPage() {
   return (
@@ -18,6 +18,8 @@ export function SettingsPage() {
           render={(t) => <span className="badge tag" style={{ color: t.color, borderColor: t.color }}>{t.name}</span>} />
         <LookupCard<CredentialType> kind="credential-types" title="Credential types" blank={{ name: "", default_port: null }}
           render={(t) => <><b>{t.name}</b>{t.default_port && <span className="small muted mono">:{t.default_port}</span>}</>} />
+        <LookupCard<ServerRoleType> kind="server-roles" title="Server roles" blank={{ code: "", name: "", sort_order: 200, is_system: false }}
+          render={(r) => <><b>{r.name}</b><span className="small muted mono">{r.code}</span>{r.is_system && <span className="badge gray">built-in</span>}</>} />
       </div>
     </>
   );
@@ -32,7 +34,7 @@ function LookupCard<T extends { id: number; name: string }>({ kind, title, blank
 
   const save = async () => {
     if (!editing) return;
-    const { id, ...body } = editing as Record<string, unknown> & { id?: number };
+    const { id, is_system: _sys, ...body } = editing as Record<string, unknown> & { id?: number };
     try {
       if (id) await api.put(`/${kind}/${id}`, body);
       else await api.post(`/${kind}`, body);
@@ -58,7 +60,7 @@ function LookupCard<T extends { id: number; name: string }>({ kind, title, blank
           <li key={x.id} style={{ alignItems: "center" }}>
             <span className="row" style={{ flex: 1 }}>{render(x)}</span>
             <button className="icon-btn" onClick={() => setEditing({ ...x })}>✎</button>
-            <button className="icon-btn" onClick={() => remove(x)}>🗑</button>
+            {!(x as { is_system?: boolean }).is_system && <button className="icon-btn" onClick={() => remove(x)}>🗑</button>}
           </li>
         ))}
       </ul>
@@ -67,6 +69,7 @@ function LookupCard<T extends { id: number; name: string }>({ kind, title, blank
           footer={<><button className="btn" onClick={() => setEditing(null)}>Cancel</button><button className="btn primary" onClick={save}>Save</button></>}>
           <div className="form-grid">
             <Field label="Name" required><input value={String(e.name ?? "")} onChange={(ev) => setE("name", ev.target.value)} autoFocus /></Field>
+            {"code" in e && <Field label="Code (lowercase, e.g. rfid_gateway)" required><input className="mono" value={String(e.code ?? "")} disabled={!!e.is_system} onChange={(ev) => setE("code", ev.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"))} /></Field>}
             {"color" in e && <Field label="Colour"><input type="color" value={String(e.color)} onChange={(ev) => setE("color", ev.target.value)} style={{ height: 38, padding: 2 }} /></Field>}
             {"sort_order" in e && <Field label="Sort order"><input type="number" value={Number(e.sort_order)} onChange={(ev) => setE("sort_order", +ev.target.value)} /></Field>}
             {"is_production" in e && <label className="check" style={{ alignSelf: "end" }}><input type="checkbox" checked={!!e.is_production} onChange={(ev) => setE("is_production", ev.target.checked)} /> Production environment</label>}

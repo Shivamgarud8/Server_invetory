@@ -199,7 +199,7 @@ class SessionOut(BaseModel):
 
 # ---------------------------------------------------------------- clients
 
-ARCH_TYPES = r"^(single|three_tier|shared_db|custom)$"
+ARCH_TYPES = r"^(single|multi_server|three_tier|shared_db|shared_nginx|shared_app|custom)$"
 
 
 class ClientIn(BaseModel):
@@ -207,6 +207,7 @@ class ClientIn(BaseModel):
     code: str | None = None
     description: str | None = None
     architecture_type: str = Field(default="custom", pattern=ARCH_TYPES)
+    environment_id: int | None = None
     color: str = "#6366f1"
     contact: str | None = None
     notes: str | None = None
@@ -230,6 +231,7 @@ class ClientOut(ORM):
     code: str | None
     description: str | None
     architecture_type: str
+    environment: "EnvironmentOut | None" = None
     color: str
     contact: str | None
     notes: str | None
@@ -242,6 +244,9 @@ class ClientOut(ORM):
     service_count: int = 0
     domain_count: int = 0
     credential_count: int = 0
+    database_count: int = 0
+    shared_server_count: int = 0
+    applications: list[str] = []
     environments: list[str] = []
     health: dict[str, int] = {}
 
@@ -249,10 +254,14 @@ class ClientOut(ORM):
 # ---------------------------------------------------------------- servers
 
 
+IP_TYPES = r"^(public|private|vpn|additional)$"
+
+
 class NetworkIn(BaseModel):
-    ip_type: str = Field(pattern=r"^(private|public|vpn|network|management)$")
+    ip_type: str = Field(pattern=IP_TYPES)
     ip_address: str
     label: str | None = None
+    is_primary: bool = False
 
     @field_validator("ip_address")
     @classmethod
@@ -267,6 +276,7 @@ class NetworkOut(ORM):
     ip_type: str
     ip_address: str
     label: str | None
+    is_primary: bool
 
     @field_validator("ip_address", mode="before")
     @classmethod
@@ -281,16 +291,31 @@ class SpecIn(ORM):
     disk_usage_pct: float | None = Field(default=None, ge=0, le=100)
 
 
-SERVER_ROLES = r"^(application|database|proxy|monitoring|storage|combined|other)$"
+ROLE_CODE = r"^[a-z][a-z0-9_]{1,31}$"
+
+
+class ServerRoleTypeIn(BaseModel):
+    code: str = Field(pattern=ROLE_CODE)
+    name: str = Field(min_length=1, max_length=64)
+    sort_order: int = 100
+
+
+class ServerRoleTypeOut(ORM):
+    id: int
+    code: str
+    name: str
+    is_system: bool
+    sort_order: int
 
 
 class ServerIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     hostname: str | None = None
     environment_id: int
-    client_id: int | None = None
-    server_type: str = Field(min_length=1, max_length=64)
-    role: str = Field(default="combined", pattern=SERVER_ROLES)
+    # Several roles per server (codes from /api/server-roles); several clients per server
+    roles: list[str] = []
+    client_ids: list[int] = []
+    server_type: str = Field(default="", max_length=64)
     ssh_user: str | None = None
     ssh_port: int | None = Field(default=None, ge=1, le=65535)
     ssh_auth_method: str | None = None
@@ -316,6 +341,24 @@ class ServerIn(BaseModel):
     networks: list[NetworkIn] = []
     tag_ids: list[int] = []
 
+    @field_validator("networks")
+    @classmethod
+    def _one_primary(cls, v: list[NetworkIn]) -> list[NetworkIn]:
+        if sum(1 for n in v if n.is_primary) > 1:
+            raise ValueError("Only one IP address can be the primary")
+        seen = set()
+        for n in v:
+            key = n.ip_address.split("/")[0]
+            if key in seen:
+                raise ValueError(f"IP {key} is listed twice")
+            seen.add(key)
+        return v
+
+    @field_validator("roles")
+    @classmethod
+    def _roles(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(r.strip().lower() for r in v if r.strip()))
+
     _b = field_validator(
         "hostname", "provider", "location", "os_name", "os_version", "kernel_version", "architecture",
         "docker_version", "compose_version", "owner", "purpose", "notes", "ssh_user", "ssh_auth_method",
@@ -334,9 +377,11 @@ class ServerOut(ORM):
     name: str
     hostname: str | None
     environment: EnvironmentOut
-    client: ClientBrief | None
+    clients: list[ClientBrief]
+    roles: list[str]
+    shared: bool
+    primary_ip: str | None
     server_type: str
-    role: str
     ssh_user: str | None
     ssh_port: int | None
     ssh_auth_method: str | None
@@ -509,10 +554,13 @@ class DeploymentIn(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     protocol: str | None = None
     health_url: str | None = None
+    client_id: int | None = None
+    container_name: str | None = Field(default=None, max_length=128)
+    domain_id: int | None = None
     deployed_at: datetime | None = None
     notes: str | None = None
 
-    _b = field_validator("image", "notes", "protocol", "health_url", mode="before")(_blank_to_none)
+    _b = field_validator("image", "notes", "protocol", "health_url", "container_name", mode="before")(_blank_to_none)
 
 
 class VersionUpdateIn(BaseModel):
@@ -538,6 +586,9 @@ class DeploymentOut(ORM):
     port: int | None
     protocol: str | None
     health_url: str | None
+    client: ClientBrief | None
+    container_name: str | None
+    domain_id: int | None
 
 
 class HistoryOut(ORM):
@@ -595,6 +646,25 @@ class DomainIn(BaseModel):
         return v.strip().lower()
 
 
+class RouteIn(BaseModel):
+    path: str = Field(default="/", min_length=1, max_length=255)
+    upstream_server_id: int | None = None
+    upstream_instance_id: int | None = None
+    upstream_port: int | None = Field(default=None, ge=1, le=65535)
+    notes: str | None = Field(default=None, max_length=255)
+
+
+class RouteOut(ORM):
+    id: int
+    domain_id: int
+    path: str
+    upstream_server: ServerBrief | None
+    upstream_instance_id: int | None
+    upstream_instance_label: str | None = None
+    upstream_port: int | None
+    notes: str | None
+
+
 class DomainOut(ORM):
     id: int
     name: str
@@ -611,6 +681,53 @@ class DomainOut(ORM):
     health_status: str
     health_detail: str | None
     health_checked_at: datetime | None
+    routes: list[RouteOut] = []
+
+
+# ---------------------------------------------------------------- databases
+
+DB_ENGINES = r"^(postgresql|mysql|mariadb|mongodb|redis|mssql|oracle|other)$"
+
+
+class DatabaseIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    engine: str = Field(default="postgresql", pattern=DB_ENGINES)
+    server_id: int
+    instance_id: int | None = None
+    client_id: int | None = None
+    environment_id: int | None = None
+    port: int | None = Field(default=None, ge=1, le=65535)
+    notes: str | None = None
+    connection_ids: list[int] = []  # application instances that use this database
+
+    _b = field_validator("notes", mode="before")(_blank_to_none)
+
+
+class DatabaseOut(ORM):
+    id: int
+    name: str
+    engine: str
+    server: ServerBrief
+    instance_id: int | None
+    client: ClientBrief | None
+    environment: EnvironmentOut | None
+    port: int | None
+    notes: str | None
+    connections: list[ServiceBrief] = []
+    created_at: datetime
+    updated_at: datetime
+
+    @field_validator("connections", mode="before")
+    @classmethod
+    def _conn(cls, v):
+        return [x if isinstance(x, (dict, ServiceBrief)) else
+                {"id": x.id, "label": f"{x.application.name} / {x.component}" + (f" @ {x.server.name}" if x.server else "")}
+                for x in v or []]
+
+
+class ClientServerIn(BaseModel):
+    server_id: int
+    notes: str | None = Field(default=None, max_length=255)
 
 
 # ---------------------------------------------------------------- audit

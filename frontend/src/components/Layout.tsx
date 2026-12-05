@@ -12,7 +12,8 @@ const SECTIONS: { title: string; items: Item[] }[] = [
     title: "Overview",
     items: [
       { to: "/", label: "Dashboard", icon: "◧", perm: "dashboard.view" },
-      { to: "/clients", label: "Clients & Architecture", icon: "🏢", perm: "clients.view" },
+      { to: "/clients", label: "Clients", icon: "🏢", perm: "clients.view" },
+      { to: "/architecture", label: "Architecture", icon: "🗺", perm: "clients.view" },
     ],
   },
   {

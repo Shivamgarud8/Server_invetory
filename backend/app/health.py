@@ -15,10 +15,13 @@ from sqlalchemy.orm import Session
 
 from .models import Domain, Server
 
-PREFERRED_IPS = ("private", "vpn", "public", "network", "management")
+PREFERRED_IPS = ("private", "vpn", "public", "additional")
 
 
 def _ip(s: Server) -> str | None:
+    for n in s.networks:
+        if n.is_primary:
+            return str(n.ip_address).split("/")[0]
     for kind in PREFERRED_IPS:
         for n in s.networks:
             if n.ip_type == kind:

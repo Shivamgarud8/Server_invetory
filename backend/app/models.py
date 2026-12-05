@@ -7,6 +7,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     Numeric,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -58,6 +60,20 @@ server_tags = Table(
     Base.metadata,
     Column("server_id", ForeignKey("servers.id", ondelete="CASCADE"), primary_key=True),
     Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+)
+
+server_roles = Table(
+    "server_roles",
+    Base.metadata,
+    Column("server_id", ForeignKey("servers.id", ondelete="CASCADE"), primary_key=True),
+    Column("role_type_id", ForeignKey("server_role_types.id", ondelete="RESTRICT"), primary_key=True),
+)
+
+database_connections = Table(
+    "database_connections",
+    Base.metadata,
+    Column("database_id", ForeignKey("databases.id", ondelete="CASCADE"), primary_key=True),
+    Column("instance_id", ForeignKey("application_versions.id", ondelete="CASCADE"), primary_key=True),
 )
 
 credential_tags = Table(
@@ -166,6 +182,17 @@ class CredentialType(Base):
     default_port: Mapped[int | None] = mapped_column(Integer)
 
 
+class ServerRoleType(Base):
+    """What a server does (Nginx, API, database…). Built-in roles plus custom ones added in Settings."""
+
+    __tablename__ = "server_role_types"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=100)
+
+
 # ---------------------------------------------------------------- clients
 
 
@@ -177,8 +204,9 @@ class Client(Base):
     name: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     code: Mapped[str | None] = mapped_column(String(32))
     description: Mapped[str | None] = mapped_column(Text)
-    # single | three_tier | shared_db | custom
+    # single | multi_server | three_tier | shared_db | shared_nginx | shared_app | custom
     architecture_type: Mapped[str] = mapped_column(String(32), default="custom")
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id", ondelete="SET NULL"))
     color: Mapped[str] = mapped_column(String(16), default="#6366f1")
     contact: Mapped[str | None] = mapped_column(String(255))
     notes: Mapped[str | None] = mapped_column(Text)
@@ -187,6 +215,21 @@ class Client(Base):
     recovery_plan: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts_upd()
+
+    environment: Mapped[Environment | None] = relationship(lazy="joined")
+
+
+class ClientServer(Base):
+    """A server used by a client. One server can serve many clients (shared) and a client many servers."""
+
+    __tablename__ = "client_servers"
+    client_id: Mapped[int] = mapped_column(ForeignKey("clients.id", ondelete="CASCADE"), primary_key=True)
+    server_id: Mapped[int] = mapped_column(ForeignKey("servers.id", ondelete="CASCADE"), primary_key=True, index=True)
+    notes: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = _ts()
+
+    client: Mapped[Client] = relationship(lazy="joined")
+    server: Mapped["Server"] = relationship(back_populates="client_links")
 
 
 # ---------------------------------------------------------------- servers
@@ -198,10 +241,7 @@ class Server(Base):
     name: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     hostname: Mapped[str | None] = mapped_column(String(255))
     environment_id: Mapped[int] = mapped_column(ForeignKey("environments.id"), index=True)
-    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"), index=True)
     server_type: Mapped[str] = mapped_column(String(64), default="")
-    # application | database | proxy | monitoring | storage | combined | other
-    role: Mapped[str] = mapped_column(String(32), default="combined")
     ssh_user: Mapped[str | None] = mapped_column(String(64))
     ssh_port: Mapped[int | None] = mapped_column(Integer)
     ssh_auth_method: Mapped[str | None] = mapped_column(String(32))  # password | key | key+password
@@ -233,7 +273,12 @@ class Server(Base):
     updated_at: Mapped[datetime] = _ts_upd()
 
     environment: Mapped[Environment] = relationship(lazy="joined")
-    client: Mapped[Client | None] = relationship(lazy="joined")
+    role_types: Mapped[list[ServerRoleType]] = relationship(
+        secondary=server_roles, lazy="selectin", order_by=ServerRoleType.sort_order
+    )
+    client_links: Mapped[list[ClientServer]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", back_populates="server"
+    )
     spec: Mapped["ServerSpec | None"] = relationship(
         lazy="joined", uselist=False, cascade="all, delete-orphan", back_populates="server"
     )
@@ -241,6 +286,28 @@ class Server(Base):
         lazy="selectin", cascade="all, delete-orphan", order_by="ServerNetwork.id"
     )
     tags: Mapped[list[Tag]] = relationship(secondary=server_tags, lazy="selectin")
+
+    @property
+    def roles(self) -> list[str]:
+        return [r.code for r in self.role_types]
+
+    @property
+    def clients(self) -> list[Client]:
+        return sorted((link.client for link in self.client_links), key=lambda c: c.name.lower())
+
+    @property
+    def client_ids(self) -> list[int]:
+        return [link.client_id for link in self.client_links]
+
+    @property
+    def shared(self) -> bool:
+        """Shared = used by more than one client, or explicitly marked as shared infrastructure."""
+        return len(self.client_links) > 1 or "shared" in self.roles
+
+    @property
+    def primary_ip(self) -> str | None:
+        n = next((n for n in self.networks if n.is_primary), None) or (self.networks[0] if self.networks else None)
+        return str(n.ip_address).split("/")[0] if n else None
 
 
 class ServerSpec(Base):
@@ -255,11 +322,15 @@ class ServerSpec(Base):
 
 class ServerNetwork(Base):
     __tablename__ = "server_networks"
+    __table_args__ = (
+        Index("uq_server_networks_primary", "server_id", unique=True, postgresql_where=text("is_primary")),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     server_id: Mapped[int] = mapped_column(ForeignKey("servers.id", ondelete="CASCADE"), index=True)
-    ip_type: Mapped[str] = mapped_column(String(16))  # private | public | vpn | network | management
+    ip_type: Mapped[str] = mapped_column(String(16))  # public | private | vpn (VPN / NetBird) | additional
     ip_address: Mapped[str] = mapped_column(INET, index=True)
     label: Mapped[str | None] = mapped_column(String(64))
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Domain(Base):
@@ -285,6 +356,36 @@ class Domain(Base):
     client: Mapped[Client | None] = relationship(lazy="joined")
     environment: Mapped[Environment | None] = relationship(lazy="joined")
     server: Mapped["Server | None"] = relationship(lazy="joined")
+    routes: Mapped[list["DomainRoute"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", order_by="DomainRoute.path", back_populates="domain"
+    )
+
+
+class DomainRoute(Base):
+    """Reverse-proxy routing: the domain's Nginx (domain.server) sends `path` to an upstream server/app and port."""
+
+    __tablename__ = "domain_routes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
+    path: Mapped[str] = mapped_column(String(255), default="/")
+    upstream_server_id: Mapped[int | None] = mapped_column(ForeignKey("servers.id", ondelete="SET NULL"), index=True)
+    upstream_instance_id: Mapped[int | None] = mapped_column(
+        ForeignKey("application_versions.id", ondelete="SET NULL"), index=True
+    )
+    upstream_port: Mapped[int | None] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(String(255))
+
+    domain: Mapped[Domain] = relationship(back_populates="routes")
+    upstream_server: Mapped["Server | None"] = relationship(lazy="joined")
+    upstream_instance: Mapped["ApplicationVersion | None"] = relationship(lazy="joined")
+
+    @property
+    def upstream_instance_label(self) -> str | None:
+        i = self.upstream_instance
+        if not i:
+            return None
+        who = f" [{i.client.name}]" if i.client else ""
+        return f"{i.application.name} / {i.component}{who}" + (f" @ {i.server.name}" if i.server else "")
 
 
 # ---------------------------------------------------------------- credentials
@@ -364,10 +465,16 @@ class Application(Base):
 
 
 class ApplicationVersion(Base):
-    """What is currently deployed: one row per application/component/server/environment."""
+    """An application instance: what runs where, for which client, and at which version.
+
+    One row per application/component/server/environment/client, so one server can host the same
+    application for many clients (one container each)."""
 
     __tablename__ = "application_versions"
-    __table_args__ = (UniqueConstraint("application_id", "component", "server_id", "environment_id"),)
+    __table_args__ = (
+        UniqueConstraint("application_id", "component", "server_id", "environment_id", "client_id",
+                         name="uq_application_instance"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
     component: Mapped[str] = mapped_column(String(128))
@@ -381,6 +488,9 @@ class ApplicationVersion(Base):
     port: Mapped[int | None] = mapped_column(Integer)
     protocol: Mapped[str | None] = mapped_column(String(16))
     health_url: Mapped[str | None] = mapped_column(String(512))
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"), index=True)
+    container_name: Mapped[str | None] = mapped_column(String(128))
+    domain_id: Mapped[int | None] = mapped_column(ForeignKey("domains.id", ondelete="SET NULL"), index=True)
     deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     notes: Mapped[str | None] = mapped_column(Text)
@@ -391,6 +501,32 @@ class ApplicationVersion(Base):
     server: Mapped[Server | None] = relationship(lazy="joined")
     environment: Mapped[Environment] = relationship(lazy="joined")
     updated_by: Mapped[User | None] = relationship(lazy="joined")
+    client: Mapped[Client | None] = relationship(lazy="joined")
+    domain: Mapped[Domain | None] = relationship(lazy="select")
+
+
+class Database(Base):
+    """A logical database (e.g. tagid_v4_prod) on a database server, owned by a client, used by applications."""
+
+    __tablename__ = "databases"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    engine: Mapped[str] = mapped_column(String(32), default="postgresql")
+    server_id: Mapped[int] = mapped_column(ForeignKey("servers.id", ondelete="CASCADE"), index=True)
+    # The database engine/container serving it (an instance with service_type database), when recorded
+    instance_id: Mapped[int | None] = mapped_column(ForeignKey("application_versions.id", ondelete="SET NULL"))
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"), index=True)
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id", ondelete="SET NULL"))
+    port: Mapped[int | None] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts_upd()
+
+    server: Mapped[Server] = relationship(lazy="joined")
+    instance: Mapped[ApplicationVersion | None] = relationship(lazy="joined", foreign_keys=[instance_id])
+    client: Mapped[Client | None] = relationship(lazy="joined")
+    environment: Mapped[Environment | None] = relationship(lazy="joined")
+    connections: Mapped[list[ApplicationVersion]] = relationship(secondary=database_connections, lazy="selectin")
 
 
 class VersionHistory(Base):

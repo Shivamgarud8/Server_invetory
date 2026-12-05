@@ -138,11 +138,11 @@ def summary(db: Session) -> dict:
     last_backup = db.scalar(select(ConfigBackup).order_by(ConfigBackup.id.desc()).limit(1))
     return {
         "clients": [{"name": c.name, "architecture": c.architecture_type,
-                     "servers": sum(1 for s in servers if s.client_id == c.id)}
+                     "servers": sum(1 for s in servers if c.id in s.client_ids)}
                     for c in db.scalars(select(Client).order_by(Client.name))],
         "server_total": len(servers),
         "health": health,
-        "issues": [{"name": s.name, "client": s.client.name if s.client else "-", "status": s.health_status,
+        "issues": [{"name": s.name, "client": ", ".join(x.name for x in s.clients) or "-", "status": s.health_status,
                     "detail": s.health_detail or ""}
                    for s in servers if s.health_status in ("critical", "offline", "warning")],
         "domain_issues": [{"name": d.name, "status": d.health_status, "detail": d.health_detail or ""}

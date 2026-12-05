@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { CredentialType, Environment, Tag } from "./types";
+import type { CredentialType, Environment, ServerRoleType, Tag } from "./types";
 
 /** Load data from an async function; re-runs when deps change. */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
@@ -34,6 +34,7 @@ export interface Lookups {
   environments: Environment[];
   tags: Tag[];
   types: CredentialType[];
+  serverRoles: ServerRoleType[];
 }
 
 let cache: Promise<Lookups> | null = null;
@@ -43,14 +44,15 @@ export function invalidateLookups() {
 }
 
 export function useLookups(): Lookups {
-  const [l, setL] = useState<Lookups>({ environments: [], tags: [], types: [] });
+  const [l, setL] = useState<Lookups>({ environments: [], tags: [], types: [], serverRoles: [] });
   useEffect(() => {
     if (!cache) {
       cache = Promise.all([
         api.get<Environment[]>("/environments"),
         api.get<Tag[]>("/tags"),
         api.get<CredentialType[]>("/credential-types"),
-      ]).then(([environments, tags, types]) => ({ environments, tags, types }));
+        api.get<ServerRoleType[]>("/server-roles"),
+      ]).then(([environments, tags, types, serverRoles]) => ({ environments, tags, types, serverRoles }));
       cache.catch(() => (cache = null));
     }
     cache.then(setL).catch(() => undefined);

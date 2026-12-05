@@ -14,24 +14,32 @@ from ..audit import audit, diff
 from ..db import get_db
 from ..deps import Principal, require
 from ..models import (
+    AppSetting,
     Application,
     ApplicationVersion,
     ArchitectureLayout,
     Client,
+    ClientServer,
     Credential,
+    Database,
     Domain,
     Server,
-    ServerNetwork,
     ServerSpec,
     ServiceDependency,
 )
-from ..schemas import SERVER_ROLES, SERVICE_TYPES, ClientIn, ClientOut, DomainIn, DomainOut
+from ..schemas import SERVICE_TYPES, ClientIn, ClientOut, DomainIn, DomainOut
 from .common import get_env, like, scope
+from ..architecture import build_graph
+from .servers import build_networks, get_role_types
 
 router = APIRouter(prefix="/api", tags=["clients"])
 
-_CLIENT_FIELDS = ["name", "code", "description", "architecture_type", "color", "contact", "notes", "runbook",
-                  "backup_policy", "recovery_plan"]
+_CLIENT_FIELDS = ["name", "code", "description", "architecture_type", "environment_id", "color", "contact", "notes",
+                  "runbook", "backup_policy", "recovery_plan"]
+
+
+def client_server_ids(client_id: int):
+    return select(ClientServer.server_id).where(ClientServer.client_id == client_id)
 
 
 def _get_client(db: Session, client_id: int) -> Client:
@@ -43,15 +51,22 @@ def _get_client(db: Session, client_id: int) -> Client:
 
 def _client_out(db: Session, p: Principal, c: Client) -> ClientOut:
     o = ClientOut.model_validate(c)
-    servers = list(db.scalars(scope(select(Server), Server.environment_id, p.env_ids()).where(Server.client_id == c.id)))
+    servers = list(db.scalars(scope(select(Server), Server.environment_id, p.env_ids())
+                              .where(Server.id.in_(client_server_ids(c.id)))).unique())
     o.server_count = len(servers)
+    o.shared_server_count = sum(1 for s in servers if s.shared)
     o.environments = sorted({s.environment.name for s in servers})
     health: dict[str, int] = defaultdict(int)
     for s in servers:
         health[s.health_status] += 1
     o.health = dict(health)
-    ids = [s.id for s in servers] or [-1]
-    o.service_count = db.scalar(select(func.count()).select_from(ApplicationVersion).where(ApplicationVersion.server_id.in_(ids))) or 0
+    inst = scope(select(ApplicationVersion), ApplicationVersion.environment_id, p.env_ids()).where(
+        ApplicationVersion.client_id == c.id)
+    o.service_count = db.scalar(select(func.count()).select_from(inst.subquery())) or 0
+    o.applications = sorted(set(db.scalars(
+        select(Application.name).join(ApplicationVersion, ApplicationVersion.application_id == Application.id)
+        .where(ApplicationVersion.client_id == c.id))))
+    o.database_count = db.scalar(select(func.count()).select_from(Database).where(Database.client_id == c.id)) or 0
     o.domain_count = db.scalar(select(func.count()).select_from(Domain).where(Domain.client_id == c.id)) or 0
     o.credential_count = db.scalar(
         scope(select(func.count()).select_from(Credential), Credential.environment_id, p.env_ids())
@@ -78,6 +93,8 @@ def get_client(client_id: int, db: Session = Depends(get_db), p: Principal = Dep
 @router.post("/clients", response_model=ClientOut, status_code=201)
 def create_client(body: ClientIn, request: Request, db: Session = Depends(get_db),
                   p: Principal = Depends(require("clients.create"))):
+    if body.environment_id is not None:
+        get_env(db, body.environment_id)
     c = Client(**body.model_dump())
     c.name = c.name.strip()
     db.add(c)
@@ -95,6 +112,8 @@ def create_client(body: ClientIn, request: Request, db: Session = Depends(get_db
 def update_client(client_id: int, body: ClientIn, request: Request, db: Session = Depends(get_db),
                   p: Principal = Depends(require("clients.update"))):
     c = _get_client(db, client_id)
+    if body.environment_id is not None:
+        get_env(db, body.environment_id)
     before = {f: getattr(c, f) for f in _CLIENT_FIELDS}
     for k, v in body.model_dump().items():
         setattr(c, k, v)
@@ -151,11 +170,12 @@ def _apply_domain(db: Session, p: Principal, d: Domain, body: DomainIn) -> None:
     for k, v in body.model_dump().items():
         setattr(d, k, v)
     if srv is not None:
-        d.client_id = d.client_id or srv.client_id
+        if d.client_id is None and len(srv.client_links) == 1:  # a dedicated server tells us the client
+            d.client_id = srv.client_links[0].client_id
         d.environment_id = d.environment_id or srv.environment_id
         if not d.target:
-            pub = next((n for n in srv.networks if n.ip_type == "public"), None) or (srv.networks[0] if srv.networks else None)
-            d.target = str(pub.ip_address).split("/")[0] if pub else None
+            pub = next((n for n in srv.networks if n.ip_type == "public"), None)
+            d.target = str(pub.ip_address).split("/")[0] if pub else srv.primary_ip
 
 
 @router.get("/domains", response_model=list[DomainOut])
@@ -215,7 +235,7 @@ def delete_domain(domain_id: int, request: Request, db: Session = Depends(get_db
 
 class TemplateServer(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-    role: str = Field(pattern=SERVER_ROLES)
+    roles: list[str] = Field(min_length=1)
     environment_id: int
     private_ip: str | None = None
     public_ip: str | None = None
@@ -245,7 +265,7 @@ class TemplateDependency(BaseModel):
 
 
 class TemplateApplyIn(BaseModel):
-    template: str = Field(pattern=r"^(single|three_tier|shared_db|custom)$")
+    template: str = Field(pattern=r"^(single|multi_server|three_tier|shared_db|shared_nginx|shared_app|custom)$")
     servers: list[TemplateServer] = Field(min_length=1)
     services: list[TemplateService] = []
     dependencies: list[TemplateDependency] = []
@@ -262,12 +282,14 @@ def apply_template(client_id: int, body: TemplateApplyIn, request: Request, db: 
         p.require_env(t.environment_id)
         if db.scalar(select(Server.id).where(Server.name == t.name.strip())):
             raise HTTPException(status.HTTP_409_CONFLICT, f"Server '{t.name}' already exists — rename it in the wizard")
-        s = Server(name=t.name.strip(), environment_id=t.environment_id, client_id=c.id, role=t.role,
-                   server_type=t.role.replace("_", " ").title() + " Server", ssh_user=t.ssh_user, ssh_port=22,
-                   created_by_id=p.user.id, updated_by_id=p.user.id, spec=ServerSpec())
-        for kind, ip in (("private", t.private_ip), ("public", t.public_ip), ("vpn", t.vpn_ip)):
-            if ip and ip.strip():
-                s.networks.append(ServerNetwork(ip_type=kind, ip_address=ip.strip()))
+        role_types = get_role_types(db, t.roles)
+        s = Server(name=t.name.strip(), environment_id=t.environment_id, role_types=role_types,
+                   server_type=" + ".join(r.name for r in role_types)[:64], ssh_user=t.ssh_user, ssh_port=22,
+                   created_by_id=p.user.id, updated_by_id=p.user.id, spec=ServerSpec(),
+                   client_links=[ClientServer(client_id=c.id)])
+        s.networks = build_networks([{"ip_type": kind, "ip_address": ip.strip(), "label": None, "is_primary": False}
+                                     for kind, ip in (("private", t.private_ip), ("public", t.public_ip),
+                                                      ("vpn", t.vpn_ip)) if ip and ip.strip()])
         db.add(s)
         created_servers.append(s)
     db.flush()
@@ -286,7 +308,7 @@ def apply_template(client_id: int, body: TemplateApplyIn, request: Request, db: 
             apps[app.name.lower()] = app
         svc = ApplicationVersion(application_id=app.id, component=t.component, server_id=srv.id,
                                  environment_id=srv.environment_id, current_version="-", service_type=t.service_type,
-                                 port=t.port, updated_by_id=p.user.id)
+                                 port=t.port, updated_by_id=p.user.id, client_id=c.id)
         db.add(svc)
         created_services.append(svc)
     db.flush()
@@ -305,116 +327,7 @@ def apply_template(client_id: int, body: TemplateApplyIn, request: Request, db: 
 
 # ---------------------------------------------------------------- architecture
 
-TIER = {"proxy": 2, "application": 3, "combined": 3, "monitoring": 3, "other": 3, "storage": 4, "database": 4}
-SVC_W, SVC_H, GAP = 160, 54, 14
-SVC_ORDER = {"proxy": 0, "ui": 1, "api": 2, "worker": 3, "cache": 4, "queue": 5, "storage": 6, "database": 7,
-             "monitoring": 8, "other": 9}
-
-
-def svc_node_id(s: ApplicationVersion) -> str:
-    return f"svc:{s.application.name}|{s.component}|{s.server.name if s.server else '-'}|{s.environment.name}"
-
-
-def _ip(s: Server, kind: str) -> str | None:
-    n = next((n for n in s.networks if n.ip_type == kind), None)
-    return str(n.ip_address).split("/")[0] if n else None
-
-
-def build_graph(db: Session, p: Principal, c: Client) -> dict:
-    """Diagram generated from the inventory: Internet → domains → proxy → app servers (with services) → databases."""
-    servers = list(db.scalars(scope(select(Server), Server.environment_id, p.env_ids())
-                              .where(Server.client_id == c.id).order_by(Server.name)))
-    srv_ids = [s.id for s in servers] or [-1]
-    services = list(db.scalars(select(ApplicationVersion).where(ApplicationVersion.server_id.in_(srv_ids))).unique())
-    svc_ids = [s.id for s in services] or [-1]
-    deps = list(db.scalars(select(ServiceDependency).where(
-        ServiceDependency.from_service_id.in_(svc_ids), ServiceDependency.to_service_id.in_(svc_ids))))
-    domains = list(db.scalars(select(Domain).where(Domain.client_id == c.id).order_by(Domain.name)))
-    cred_counts = dict(db.execute(select(Credential.server_id, func.count()).where(
-        Credential.server_id.in_(srv_ids)).group_by(Credential.server_id)).all())
-
-    nodes, edges = [], []
-    tiers: dict[int, list[dict]] = defaultdict(list)
-
-    nodes.append({"id": "internet", "type": "infra", "position": {"x": 0, "y": 0},
-                  "data": {"kind": "internet", "label": "Internet / Users"}})
-    tiers[0].append(nodes[-1])
-    for d in domains:
-        n = {"id": f"dom:{d.name}", "type": "infra", "position": {"x": 0, "y": 0},
-             "data": {"kind": "domain", "ref_id": d.id, "label": d.name,
-                      "subtitle": f"{d.record_type} → {d.target or (d.server.name if d.server else '?')}",
-                      "health": d.health_status}}
-        nodes.append(n)
-        tiers[1].append(n)
-        edges.append({"id": f"e:internet>{n['id']}", "source": "internet", "target": n["id"],
-                      "label": "DNS", "data": {"kind": "dns"}})
-
-    by_server: dict[int, list[ApplicationVersion]] = defaultdict(list)
-    for s in services:
-        by_server[s.server_id].append(s)
-    for lst in by_server.values():  # top-to-bottom flow inside a server: entry points first, backing services last
-        lst.sort(key=lambda x: (SVC_ORDER.get(x.service_type, 9), x.component.lower()))
-
-    for s in servers:
-        svcs = by_server.get(s.id, [])
-        cols = 2 if len(svcs) > 1 else 1
-        rows = (len(svcs) + cols - 1) // cols
-        w = max(260, cols * (SVC_W + GAP) + GAP)
-        h = 84 + rows * (SVC_H + GAP) + (GAP if svcs else 0)
-        sid = f"srv:{s.name}"
-        n = {"id": sid, "type": "server", "position": {"x": 0, "y": 0}, "style": {"width": w, "height": h},
-             "data": {"kind": "server", "ref_id": s.id, "label": s.name, "role": s.role,
-                      "env": s.environment.name, "env_color": s.environment.color,
-                      "ip": _ip(s, "private") or _ip(s, "public") or _ip(s, "vpn"),
-                      "public_ip": _ip(s, "public"), "vpn_ip": _ip(s, "vpn"),
-                      "health": s.health_status, "credentials": cred_counts.get(s.id, 0)}}
-        nodes.append(n)
-        tiers[TIER.get(s.role, 3)].append(n)
-        for i, svc in enumerate(svcs):
-            nodes.append({"id": svc_node_id(svc), "type": "service", "parentId": sid, "extent": "parent",
-                          "position": {"x": GAP + (i % cols) * (SVC_W + GAP), "y": 78 + (i // cols) * (SVC_H + GAP)},
-                          "style": {"width": SVC_W, "height": SVC_H},
-                          "data": {"kind": "service", "ref_id": svc.id, "label": svc.component,
-                                   "app": svc.application.name, "service_type": svc.service_type,
-                                   "port": svc.port, "version": svc.current_version}})
-
-    for d in domains:
-        if d.server and d.server.client_id == c.id and p.can_env(d.server.environment_id):
-            edges.append({"id": f"e:dom:{d.name}>srv:{d.server.name}", "source": f"dom:{d.name}",
-                          "target": f"srv:{d.server.name}", "label": "HTTPS", "data": {"kind": "route"}})
-
-    svc_by_id = {s.id: s for s in services}
-    linked_pairs = set()
-    for dep in deps:
-        a, b = svc_by_id[dep.from_service_id], svc_by_id[dep.to_service_id]
-        lbl = " ".join(x for x in [dep.protocol, f":{dep.port}" if dep.port else None, dep.label] if x) or None
-        edges.append({"id": f"e:dep:{dep.id}", "source": svc_node_id(a), "target": svc_node_id(b), "label": lbl,
-                      "data": {"kind": "dependency", "ref_id": dep.id}})
-        linked_pairs.add((a.server_id, b.server_id))
-
-    # Suggested tier links where nothing explicit exists yet (dashed in the UI)
-    proxies = [s for s in servers if s.role == "proxy"]
-    apps = [s for s in servers if TIER.get(s.role, 3) == 3]
-    dbs = [s for s in servers if TIER.get(s.role, 3) == 4]
-    for up, down in ((proxies, apps), (apps, dbs)):
-        for a in up:
-            for b in down:
-                if (a.id, b.id) not in linked_pairs and a.environment_id == b.environment_id:
-                    edges.append({"id": f"e:inferred:{a.name}>{b.name}", "source": f"srv:{a.name}",
-                                  "target": f"srv:{b.name}", "label": "inferred", "data": {"kind": "inferred"}})
-
-    # Top-down layout: one row per tier, nodes spread horizontally and centred
-    y = 0
-    for t in sorted(tiers):
-        row = tiers[t]
-        widths = [(n.get("style") or {}).get("width", 220) for n in row]
-        total = sum(widths) + 60 * (len(row) - 1)
-        x = -total / 2
-        for n, w in zip(row, widths):
-            n["position"] = {"x": x, "y": y}
-            x += w + 60
-        y += max([(n.get("style") or {}).get("height", 70) for n in row] + [70]) + 90
-    return {"nodes": nodes, "edges": edges}
+FULL_LAYOUT_KEY = "architecture.full"
 
 
 class LayoutIn(BaseModel):
@@ -455,4 +368,38 @@ def reset_architecture(client_id: int, request: Request, db: Session = Depends(g
     if row:
         db.delete(row)
         audit(db, request, "ARCHITECTURE_RESET", p.user, entity_type="client", entity_id=c.id, entity_label=c.name)
+        db.commit()
+
+
+@router.get("/architecture/full")
+def get_full_architecture(db: Session = Depends(get_db), p: Principal = Depends(require("clients.view", "servers.view"))):
+    """Complete infrastructure: every server, client instance, database, domain and route the user may see."""
+    saved = db.get(AppSetting, FULL_LAYOUT_KEY)
+    return {"generated": build_graph(db, p, None),
+            "saved": saved.value.get("layout") if saved else None,
+            "saved_at": saved.updated_at if saved else None,
+            "saved_by": saved.value.get("updated_by") if saved else None}
+
+
+@router.put("/architecture/full")
+def save_full_architecture(body: LayoutIn, request: Request, db: Session = Depends(get_db),
+                           p: Principal = Depends(require("clients.update", "servers.view"))):
+    if len(str(body.layout)) > 4_000_000:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Layout too large")
+    row = db.get(AppSetting, FULL_LAYOUT_KEY) or AppSetting(key=FULL_LAYOUT_KEY, value={})
+    row.value = {"layout": body.layout, "updated_by": p.user.username}
+    db.merge(row)
+    audit(db, request, "ARCHITECTURE_SAVED", p.user, entity_type="architecture", entity_label="Full infrastructure",
+          details={"nodes": len(body.layout.get("nodes", [])), "edges": len(body.layout.get("edges", []))})
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/architecture/full", status_code=204)
+def reset_full_architecture(request: Request, db: Session = Depends(get_db),
+                            p: Principal = Depends(require("clients.update", "servers.view"))):
+    row = db.get(AppSetting, FULL_LAYOUT_KEY)
+    if row:
+        db.delete(row)
+        audit(db, request, "ARCHITECTURE_RESET", p.user, entity_type="architecture", entity_label="Full infrastructure")
         db.commit()

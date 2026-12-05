@@ -5,6 +5,7 @@ import { Forbidden, Layout } from "./components/Layout";
 import { UiProvider } from "./components/ui";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { ThemeProvider } from "./lib/theme";
+import { ArchitecturePage } from "./pages/ArchitecturePage";
 import { AuditLogs } from "./pages/AuditLogs";
 import { Backup } from "./pages/Backup";
 import { ClientWorkspace, Clients } from "./pages/Clients";
@@ -51,6 +52,7 @@ function App() {
         <Route path="clients" element={<Guard perm="clients.view"><Clients /></Guard>} />
         <Route path="clients/:id" element={<Guard perm="clients.view"><ClientWorkspace /></Guard>} />
         <Route path="domains" element={<Guard perm="clients.view"><Domains /></Guard>} />
+        <Route path="architecture" element={<Guard perm="clients.view"><ArchitecturePage /></Guard>} />
         <Route path="monitoring" element={<Guard perm="servers.view"><Monitoring /></Guard>} />
         <Route path="backup" element={<Guard perm="backup.export"><Backup /></Guard>} />
         <Route path="reports" element={<Guard perm="reports.manage"><Reports /></Guard>} />

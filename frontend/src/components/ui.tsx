@@ -115,6 +115,44 @@ export function ClientChip({ client }: { client: { name: string; color: string }
   return <span className="badge" style={{ background: client.color + "22", color: client.color, borderColor: client.color }}>{client.name}</span>;
 }
 
+export function ClientChips({ clients }: { clients: { name: string; color: string }[] }) {
+  if (!clients.length) return <span className="muted">—</span>;
+  return <span className="row wrap" style={{ gap: 4 }}>{clients.map((c) => <ClientChip key={c.name} client={c} />)}</span>;
+}
+
+export function SharedBadge({ shared, count }: { shared: boolean; count?: number }) {
+  return shared
+    ? <span className="badge warn" title="Used by more than one client, or marked as shared infrastructure">shared{count && count > 1 ? ` ×${count}` : ""}</span>
+    : <span className="badge gray" title="Used by one client only">dedicated</span>;
+}
+
+export function RoleChips({ roles, names }: { roles: string[]; names?: Record<string, string> }) {
+  if (!roles.length) return <span className="badge warn" title="Pick one or more roles for this server">no role</span>;
+  return <span className="row wrap" style={{ gap: 4 }}>{roles.map((r) => <span key={r} className="badge gray">{names?.[r] || r}</span>)}</span>;
+}
+
+/** Multi-select as toggle chips. */
+export function ChipPicker<T extends string | number>({ options, value, onChange, empty }: {
+  options: { value: T; label: string; color?: string }[]; value: T[]; onChange: (v: T[]) => void; empty?: string;
+}) {
+  return (
+    <div className="row wrap" style={{ gap: 6 }}>
+      {options.map((o) => {
+        const on = value.includes(o.value);
+        const c = o.color || "var(--text)";
+        return (
+          <button type="button" key={String(o.value)} className="badge tag" aria-pressed={on}
+            onClick={() => onChange(on ? value.filter((x) => x !== o.value) : [...value, o.value])}
+            style={{ cursor: "pointer", padding: "4px 10px", color: on ? "var(--panel)" : c, background: on ? c : "transparent", borderColor: c }}>
+            {on ? "✓ " : ""}{o.label}
+          </button>
+        );
+      })}
+      {!options.length && <span className="muted small">{empty || "Nothing to choose from."}</span>}
+    </div>
+  );
+}
+
 export function TagPicker({ all, value, onChange }: { all: Tag[]; value: number[]; onChange: (ids: number[]) => void }) {
   return (
     <div className="row wrap" style={{ gap: 6 }}>

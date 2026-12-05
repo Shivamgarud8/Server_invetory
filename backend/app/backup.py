@@ -17,13 +17,17 @@ from .models import (
     ArchitectureLayout,
     AuditLog,
     Client,
+    ClientServer,
     ConfigBackup,
     Credential,
     CredentialType,
+    Database,
     Domain,
+    DomainRoute,
     Environment,
     Server,
     ServerNetwork,
+    ServerRoleType,
     ServerSpec,
     ServiceDependency,
     Tag,
@@ -32,7 +36,7 @@ from .models import (
 from .security import get_vault
 
 FORMAT = "tagid-inventory"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 2: server roles/clients lists, instance client/container/domain, databases, routes
 APP_VERSION = "2.1.0"
 SNAPSHOT_KEEP = 30
 
@@ -48,7 +52,17 @@ def _num(v):
 
 
 def svc_key(s: ApplicationVersion) -> str:
-    return f"{s.application.name}|{s.component}|{s.server.name if s.server else '-'}|{s.environment.name}"
+    return (f"{s.application.name}|{s.component}|{s.server.name if s.server else '-'}|{s.environment.name}"
+            f"|{s.client.name if s.client else '-'}")
+
+
+def _legacy_key(key: str) -> str:
+    """Format-1 files keyed services without the client part."""
+    return key if key.count("|") >= 4 else key + "|*"
+
+
+LEGACY_ROLE = {"application": ["application"], "database": ["database"], "proxy": ["proxy"],
+               "monitoring": ["monitoring"], "storage": ["storage"], "other": ["other"], "combined": []}
 
 
 def cred_key(c: Credential) -> str:
@@ -59,30 +73,34 @@ def cred_key(c: Credential) -> str:
 
 CLIENT_F = ["name", "code", "description", "architecture_type", "color", "contact", "notes", "runbook",
             "backup_policy", "recovery_plan"]
-SERVER_F = ["name", "hostname", "server_type", "role", "provider", "location", "os_name", "os_version",
+SERVER_F = ["name", "hostname", "server_type", "provider", "location", "os_name", "os_version",
             "kernel_version", "architecture", "docker_version", "compose_version", "status", "owner", "purpose",
             "notes", "ssh_user", "ssh_port", "ssh_auth_method", "ssh_key_ref", "mount_points", "exposed_ports",
             "firewall_notes", "backup_policy", "recovery_instructions"]
 DOMAIN_F = ["name", "record_type", "target", "dns_provider", "ssl_provider", "ssl_expires_at", "purpose", "notes"]
 SERVICE_F = ["component", "current_version", "previous_version", "image", "service_type", "port", "protocol",
-             "health_url", "notes"]
+             "health_url", "container_name", "notes"]
 CRED_F = ["name", "category", "host", "port", "username", "url", "service", "description", "owner", "status",
           "expires_at", "rotation_policy", "rotation_interval_days", "next_rotation_at", "notes"]
 
 
 def ser_client(c: Client) -> dict:
-    return {f: getattr(c, f) for f in CLIENT_F}
+    d = {f: getattr(c, f) for f in CLIENT_F}
+    d["environment"] = c.environment.name if c.environment else None
+    return d
 
 
 def ser_server(s: Server) -> dict:
     d = {f: getattr(s, f) for f in SERVER_F}
     d["environment"] = s.environment.name
-    d["client"] = s.client.name if s.client else None
+    d["roles"] = list(s.roles)
+    d["clients"] = sorted(c.name for c in s.clients)
     d["spec"] = {k: _num(getattr(s.spec, k)) if s.spec else None
                  for k in ("cpu_cores", "ram_gb", "disk_gb", "disk_usage_pct")}
     if d["spec"]["cpu_cores"] is not None:
         d["spec"]["cpu_cores"] = int(d["spec"]["cpu_cores"])
-    d["networks"] = sorted(({"ip_type": n.ip_type, "ip_address": str(n.ip_address), "label": n.label}
+    d["networks"] = sorted(({"ip_type": n.ip_type, "ip_address": str(n.ip_address), "label": n.label,
+                             "is_primary": n.is_primary}
                             for n in s.networks), key=lambda x: (x["ip_type"], x["ip_address"]))
     d["tags"] = sorted(t.name for t in s.tags)
     return d
@@ -99,8 +117,22 @@ def ser_domain(d: Domain) -> dict:
 def ser_service(s: ApplicationVersion) -> dict:
     d = {f: getattr(s, f) for f in SERVICE_F}
     d.update(key=svc_key(s), application=s.application.name, server=s.server.name if s.server else None,
-             environment=s.environment.name)
+             environment=s.environment.name, client=s.client.name if s.client else None,
+             domain=s.domain.name if s.domain else None)
     return d
+
+
+def ser_database(d: Database) -> dict:
+    return {"name": d.name, "engine": d.engine, "server": d.server.name, "port": d.port, "notes": d.notes,
+            "client": d.client.name if d.client else None, "environment": d.environment.name if d.environment else None,
+            "instance": svc_key(d.instance) if d.instance else None,
+            "connections": sorted(svc_key(i) for i in d.connections)}
+
+
+def ser_route(r: DomainRoute) -> dict:
+    return {"domain": r.domain.name, "path": r.path, "upstream_port": r.upstream_port, "notes": r.notes,
+            "upstream_server": r.upstream_server.name if r.upstream_server else None,
+            "upstream_instance": svc_key(r.upstream_instance) if r.upstream_instance else None}
 
 
 def ser_credential(c: Credential) -> dict:
@@ -129,6 +161,9 @@ def build_inventory(db: Session, *, include_secrets: bool = False) -> dict:
         "tags": [{"name": t.name, "color": t.color} for t in db.scalars(select(Tag).order_by(Tag.name))],
         "credential_types": [{"name": t.name, "default_port": t.default_port}
                              for t in db.scalars(select(CredentialType).order_by(CredentialType.name))],
+        "server_role_types": [{"code": r.code, "name": r.name, "sort_order": r.sort_order}
+                              for r in db.scalars(select(ServerRoleType).where(ServerRoleType.is_system.is_(False))
+                                                  .order_by(ServerRoleType.code))],
         "clients": [ser_client(c) for c in db.scalars(select(Client).order_by(Client.name))],
         "servers": [ser_server(s) for s in db.scalars(select(Server).order_by(Server.name)).unique()],
         "domains": [ser_domain(d) for d in db.scalars(select(Domain).order_by(Domain.name))],
@@ -139,6 +174,10 @@ def build_inventory(db: Session, *, include_secrets: bool = False) -> dict:
         "dependencies": sorted(({"from": svc_key(svc_by_id[d.from_service_id]), "to": svc_key(svc_by_id[d.to_service_id]),
                                  "protocol": d.protocol, "port": d.port, "label": d.label}
                                 for d in db.scalars(select(ServiceDependency))), key=lambda x: (x["from"], x["to"])),
+        "databases": sorted((ser_database(d) for d in db.scalars(select(Database)).unique()),
+                            key=lambda x: (x["server"], x["name"])),
+        "domain_routes": sorted((ser_route(r) for r in db.scalars(select(DomainRoute)).unique()),
+                                key=lambda x: (x["domain"], x["path"])),
         "credentials": sorted((ser_credential(c) | {"has_secret": c.has_secret,
                                                     "password_changed_at": _iso(c.password_changed_at)}
                                for c in creds), key=lambda x: x["key"]),
@@ -231,12 +270,19 @@ def plan(db: Session, data: dict) -> dict:
             lambda x: x["name"], ser_server)
     compare("domains", data.get("domains", []), {d.name: d for d in db.scalars(select(Domain))},
             lambda x: x["name"], ser_domain)
-    compare("services", data.get("services", []),
-            {svc_key(s): s for s in db.scalars(select(ApplicationVersion)).unique()}, lambda x: x["key"], ser_service)
+    svc_map = {svc_key(s): s for s in db.scalars(select(ApplicationVersion)).unique()}
+    legacy: dict[str, list] = {}
+    for k, v in list(svc_map.items()):
+        legacy.setdefault(k.rsplit("|", 1)[0] + "|*", []).append(v)
+    svc_map.update({k: v[0] for k, v in legacy.items() if len(v) == 1})
+    compare("services", data.get("services", []), svc_map, lambda x: _legacy_key(x["key"]) if x["key"].count("|") < 4
+            else x["key"], ser_service)
     compare("credentials", data.get("credentials", []),
             {cred_key(c): c for c in db.scalars(select(Credential)).unique()}, lambda x: x["key"], ser_credential,
             ignore=("has_secret", "password_changed_at"))
     result["dependencies"] = {"total": len(data.get("dependencies", []))}
+    result["databases"] = {"total": len(data.get("databases", []))}
+    result["domain_routes"] = {"total": len(data.get("domain_routes", []))}
     result["architecture_layouts"] = {"total": len(data.get("architecture_layouts", []))}
     result["secrets"] = {"total": len(data.get("secrets", []))}
     return result
@@ -267,6 +313,11 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
         if t["name"] not in types:
             types[t["name"]] = CredentialType(**t)
             db.add(types[t["name"]])
+    roles = {r.code: r for r in db.scalars(select(ServerRoleType))}
+    for r in data.get("server_role_types", []):
+        if r["code"] not in roles:
+            roles[r["code"]] = ServerRoleType(code=r["code"], name=r["name"], sort_order=r.get("sort_order", 100))
+            db.add(roles[r["code"]])
     db.flush()
 
     def env(name):
@@ -289,6 +340,8 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
         for f in CLIENT_F:
             if f in item:
                 setattr(c, f, item[f])
+        if "environment" in item:
+            c.environment = envs.get(item["environment"]) if item["environment"] else None
     db.flush()
 
     servers = {s.name: s for s in db.scalars(select(Server)).unique()}
@@ -307,12 +360,27 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
             if f in item:
                 setattr(s, f, item[f])
         s.environment = env(item["environment"])
-        s.client = clients.get(item.get("client")) if item.get("client") else None
+        codes = item["roles"] if "roles" in item else LEGACY_ROLE.get(item.get("role") or "", [])
+        s.role_types = [roles[c] for c in codes if c in roles]
+        names = item["clients"] if "clients" in item else ([item["client"]] if item.get("client") else [])
+        keep = {link.client_id: link for link in s.client_links}
+        s.client_links = [keep.get(clients[n].id) or ClientServer(client_id=clients[n].id) for n in names if n in clients]
         if s.spec is None:
             s.spec = ServerSpec()
         for k, v in (item.get("spec") or {}).items():
             setattr(s.spec, k, v)
-        s.networks = [ServerNetwork(**n) for n in item.get("networks", [])]
+        if s.networks:
+            s.networks = []
+            db.flush()
+        nets = []
+        for n in item.get("networks", []):
+            n = dict(n)
+            if n.get("ip_type") in ("network", "management"):  # format 1
+                n["label"] = n.get("label") or n["ip_type"]
+                n["ip_type"] = "additional"
+            nets.append(n)
+        from .routers.servers import build_networks
+        s.networks = build_networks(nets)
         s.tags = [tags[t] for t in item.get("tags", []) if t in tags]
     db.flush()
 
@@ -344,8 +412,19 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
     db.flush()
 
     svcs = {svc_key(s): s for s in db.scalars(select(ApplicationVersion)).unique()}
+    # format-1 keys have no client part: match them to an existing instance when that is unambiguous
+    by_legacy: dict[str, list] = {}
+    for k, v in svcs.items():
+        by_legacy.setdefault(k.rsplit("|", 1)[0] + "|*", []).append(v)
+
+    def find_svc(key):
+        if key in svcs:
+            return svcs[key]
+        cand = by_legacy.get(_legacy_key(key), [])
+        return cand[0] if len(cand) == 1 else None
+
     for item in data.get("services", []):
-        s = svcs.get(item["key"])
+        s = find_svc(item["key"])
         if s is None:
             if item["application"] not in apps:
                 apps[item["application"]] = Application(name=item["application"])
@@ -363,13 +442,22 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
                 setattr(s, f, item[f])
         s.server_id = servers[item["server"]].id if item.get("server") in servers else None
         s.environment_id = env(item["environment"]).id
+        if "client" in item:
+            s.client_id = clients[item["client"]].id if item.get("client") in clients else None
+        elif s.client_id is None and s.server_id:  # format 1: a dedicated server tells us the client
+            srv = db.get(Server, s.server_id)
+            if srv and len(srv.client_links) == 1:
+                s.client_id = srv.client_links[0].client_id
+        if item.get("domain"):
+            s.domain_id = domains[item["domain"]].id if item["domain"] in domains else None
         db.flush()
         db.refresh(s)
         svcs[item["key"]] = s
+        svcs[svc_key(s)] = s
 
     existing_deps = {(d.from_service_id, d.to_service_id) for d in db.scalars(select(ServiceDependency))}
     for item in data.get("dependencies", []):
-        a, b = svcs.get(item["from"]), svcs.get(item["to"])
+        a, b = find_svc(item["from"]), find_svc(item["to"])
         if a and b and (a.id, b.id) not in existing_deps:
             db.add(ServiceDependency(from_service_id=a.id, to_service_id=b.id, protocol=item.get("protocol"),
                                      port=item.get("port"), label=item.get("label")))
@@ -403,11 +491,46 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
         c.environment_id = env(item["environment"]).id
         c.client_id = clients[item["client"]].id if item.get("client") in clients else None
         c.server_id = servers[item["server"]].id if item.get("server") in servers else None
-        c.service_id = svcs[item["linked_service"]].id if item.get("linked_service") in svcs else None
+        linked = find_svc(item["linked_service"]) if item.get("linked_service") else None
+        c.service_id = linked.id if linked else None
         c.tags = [tags[t] for t in item.get("tags", []) if t in tags]
         db.flush()
         db.refresh(c)
         creds[item["key"]] = c
+
+    existing_dbs = {(d.server.name, d.name, d.port): d for d in db.scalars(select(Database)).unique()}
+    for item in data.get("databases", []):
+        if item["server"] not in servers:
+            continue
+        key = (item["server"], item["name"], item.get("port"))
+        d = existing_dbs.get(key)
+        if d is None:
+            d = Database(server_id=servers[item["server"]].id, name=item["name"])
+            db.add(d)
+            existing_dbs[key] = d
+            bump("databases_created")
+        elif not upd:
+            continue
+        d.engine, d.port, d.notes = item.get("engine") or "postgresql", item.get("port"), item.get("notes")
+        d.client_id = clients[item["client"]].id if item.get("client") in clients else None
+        d.environment_id = envs[item["environment"]].id if item.get("environment") in envs else None
+        inst = find_svc(item["instance"]) if item.get("instance") else None
+        d.instance_id = inst.id if inst else None
+        d.connections = [x for x in (find_svc(k) for k in item.get("connections", [])) if x]
+    db.flush()
+
+    have_routes = {(r.domain.name, r.path) for r in db.scalars(select(DomainRoute)).unique()}
+    for item in data.get("domain_routes", []):
+        if item["domain"] not in domains or (item["domain"], item["path"]) in have_routes:
+            continue
+        inst = find_svc(item["upstream_instance"]) if item.get("upstream_instance") else None
+        db.add(DomainRoute(domain_id=domains[item["domain"]].id, path=item["path"], notes=item.get("notes"),
+                           upstream_port=item.get("upstream_port"), upstream_instance_id=inst.id if inst else None,
+                           upstream_server_id=servers[item["upstream_server"]].id
+                           if item.get("upstream_server") in servers else None))
+        have_routes.add((item["domain"], item["path"]))
+        bump("routes_created")
+    db.flush()
 
     if restore_secrets:
         for sec in data.get("secrets", []):

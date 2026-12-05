@@ -26,12 +26,12 @@ from ..models import (
     CredentialType,
     Environment,
     Server,
-    ServerNetwork,
     ServerSpec,
     Tag,
     VersionHistory,
 )
 from ..security import VaultError, get_vault
+from .servers import build_networks
 
 router = APIRouter(prefix="/api/import", tags=["import"])
 
@@ -46,7 +46,8 @@ COLUMNS = {
         "server_type": ["servertype", "type", "role"],
         "private_ip": ["privateip", "ip", "ipaddress", "internalip"],
         "public_ip": ["publicip", "externalip"],
-        "network_ip": ["networkip", "vpnip"],
+        "vpn_ip": ["vpnip", "netbirdip"],
+        "network_ip": ["networkip", "additionalip", "otherip"],
         "provider": ["provider", "cloud"],
         "location": ["location", "region", "datacenter"],
         "os_name": ["os", "operatingsystem", "osname"],
@@ -231,7 +232,8 @@ def _import_server(ctx: Ctx, r: dict) -> str:
     networks = (
         [("private", ip) for ip in _ips(r.get("private_ip"))]
         + [("public", ip) for ip in _ips(r.get("public_ip"))]
-        + [("network", ip) for ip in _ips(r.get("network_ip"))]
+        + [("vpn", ip) for ip in _ips(r.get("vpn_ip"))]
+        + [("additional", ip) for ip in _ips(r.get("network_ip"))]
     )
     name = str(r["name"]).strip()
     s = ctx.servers.get(name.lower())
@@ -259,7 +261,11 @@ def _import_server(ctx: Ctx, r: dict) -> str:
         if v is not None:
             setattr(s.spec, f, v)
     if networks:
-        s.networks = [ServerNetwork(ip_type=t, ip_address=ip) for t, ip in networks]
+        if s.networks:
+            s.networks = []
+            ctx.db.flush()
+        s.networks = build_networks([{"ip_type": t, "ip_address": ip, "is_primary": False,
+                                      "label": "network" if t == "additional" else None} for t, ip in networks])
     if "tags" in r:
         s.tags = ctx.tag_list(r["tags"])
     return action
@@ -422,7 +428,7 @@ def template(kind: str, _: Principal = Depends(require("import.run"))):
     if kind not in COLUMNS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown import type")
     headers = {
-        "servers": ["Server Name", "Hostname", "Environment", "Server Type", "Private IP", "Public IP", "Network IP",
+        "servers": ["Server Name", "Hostname", "Environment", "Server Type", "Private IP", "Public IP", "VPN IP", "Network IP",
                     "Provider", "Location", "OS", "OS Version", "Kernel", "Architecture", "CPU", "RAM", "Disk",
                     "Disk Usage", "Docker Version", "Compose Version", "Status", "Owner", "Purpose", "Tags", "Notes"],
         "credentials": ["Credential Name", "Type", "Category", "Server", "Environment", "IP", "Port", "Username",
@@ -431,7 +437,7 @@ def template(kind: str, _: Principal = Depends(require("import.run"))):
                      "Deployment Date", "Notes"],
     }[kind]
     example = {
-        "servers": ["srv-p-03-db", "srv-p-03-db.internal", "PROD", "Database Server", "10.80.0.13", "", "", "Hetzner",
+        "servers": ["srv-p-03-db", "srv-p-03-db.internal", "PROD", "Database Server", "10.80.0.13", "", "", "", "Hetzner",
                     "Mumbai", "Ubuntu", "24.04", "6.8.0", "x86_64", "4", "16", "300", "42", "29.0.1", "2.40.3",
                     "Active", "Shivam", "PostgreSQL / Redis / RabbitMQ / MinIO", "DATABASE CRITICAL", ""],
         "credentials": ["srv-p-03-db Root", "SSH", "Server", "srv-p-03-db", "PROD", "10.80.0.13", "22", "root",
