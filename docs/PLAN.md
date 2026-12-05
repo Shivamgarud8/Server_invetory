@@ -1,0 +1,156 @@
+# TagID CloudOps upgrade: plan
+
+Baseline: `main` @ `41bf709` ("Release 2.1.0"). Spec: `docs/SPEC.md` (§ numbers below = SPEC headings §1–§24).
+
+## Decisions
+Confirmed 2026-12-05:
+- [x] **Version.** The repo is already at 2.1.0, so this upgrade ships as **3.0.0** (the spec says 2.0.0).
+- [x] **Roles (§15).** Rename built-in *Super Admin → Owner* (same permissions, no alias). Add *Manager*.
+      Keep Admin and Developer. Keep DevOps, Auditor and Viewer.
+- [x] **Naming.** The existing `/api/deployments` (= `application_versions`, "what runs where") stays.
+      The UI calls it "Installed versions". The new §12 workflow is `deployment_requests` at `/api/deploy-requests`.
+- [x] **Executor (§12).** Runs through GitHub Actions `workflow_dispatch` plus a signed callback.
+      The portal never runs SSH commands.
+
+Open (answer before Phase 2 coding):
+- [ ] **Old server role `combined`.** Multi-role makes it redundant. Proposal: migrate `combined` → no role,
+      list those servers once for a manual role pick. Downgrade restores `combined`.
+- [ ] **Old IP types `network` / `management`.** The spec has public / private / VPN (NetBird) / additional.
+      Proposal: convert them to `additional` with label "network"/"management" (downgrade reverses this from the label).
+- [ ] **Chart library (Phase 4/7).** None exists today. Proposal: `recharts`.
+
+## 1. What exists (keep working)
+| Area | Today | Files |
+|---|---|---|
+| Servers | name, hostname, env, provider, OS/kernel, docker versions, CPU/RAM/disk (`server_specs`), multiple IPs (`server_networks`), tags, owner, purpose, status, SSH user/port/auth/key ref, notes, health; paste-facts fill | `models.Server`, `routers/servers.py`, `pages/Servers.tsx`, `ServerDetail.tsx` |
+| Environments | PROD, STAGING, UAT, TEST, DEV (editable in Settings) | `permissions.DEFAULT_ENVIRONMENTS` |
+| Clients | workspace, runbook, DR plan, `architecture_type` (single/three_tier/shared_db/custom), template wizard | `routers/clients.py`, `pages/Clients.tsx` |
+| Domains | record type, target, DNS/SSL provider, **manual** `ssl_expires_at`, HTTPS health | `models.Domain`, `pages/Domains.tsx` |
+| Diagrams | per-client xyflow diagram from inventory; drag/rename/recolour, notes, saved layout; PNG + PDF (print) | `components/Architecture.tsx`, `architecture_layouts` |
+| Versions | applications; `application_versions` (component, server, env, image, service_type, port, health_url); history; update/rollback; env drift matrix; service dependencies | `routers/versions.py`, `pages/Versions.tsx` |
+| Credentials | Vault/AES encrypted; audited reveal/copy; 5-version history; rotation; SSH command in detail view | `routers/credentials.py`, `pages/Credentials.tsx` |
+| Access | roles + permission grid, per-user overrides, environment restriction, sessions, TOTP, lockout | `permissions.py`, `deps.py`, `routers/users.py` |
+| Audit | action, entity, field diff in `details`, IP, UA; search, filter, paging, CSV; no edit/delete API | `audit.py`, `routers/audit_logs.py` |
+| Email | SMTP settings (encrypted password, provider presets), scheduled report, `report_runs` | `reports.py`, `routers/reports.py` |
+| Monitoring | TCP to SSH port + HTTPS reachability; latest status only | `health.py`, `scheduler.py` |
+| Other | dashboard counts, Excel import, backup/restore, encrypted bundle, light/dark theme | |
+
+## 2. Gaps vs spec
+| § | Gap |
+|---|---|
+| 3 | No SIMULATION environment. IP types don't match the spec (no NetBird label, no `additional`). No `is_primary` on IPs. |
+| 4 | `servers.role` is a single string, so no multi-role and no custom roles. `servers.client_id` is a single FK, so one server can't serve 12+ clients. No Nginx routing (domain → proxy → upstream:port). |
+| 6 | No client ↔ container/instance mapping, no databases entity, no release group, no dedicated/shared flag. No server → hosted-clients view. |
+| 5 | Diagram is per client only. No full view, no SVG, no explicit regenerate. Shapes come from templates, not relations. |
+| 7 | SSL expiry is entered by hand. No issuer/valid_from, last/next check, thresholds, history or auto-registration. |
+| 8 | No DNS check, latency, check history, downtime events, uptime % or configurable intervals per domain. |
+| 9, 10, 18 | No Prometheus/Grafana/Uptime Kuma integration, no Grafana links per server/client, no charts. |
+| 11 | No release groups, component kinds, GitHub link, status or group-only mismatch. Today's drift compares environments. |
+| 12, 13 | No request form, approvals, comments, GitHub fetch, executor, run logs or deployment groups. |
+| 14 | SSH command exists. No `ssh://` one-click, connection profiles, connection status or SSH access audit. |
+| 15 | No teams, no client-scoped access, no Owner/Manager. |
+| 16 | Old/new values only in `details`. No module or related server/client/deployment columns. |
+| 17 | SMTP is used for the report only. No per-event rules, recipients or per-message status. No Gmail no-spaces hint. |
+| 19 | Indigo palette. Sidebar collapses only on mobile. No global search or notification panel. Most lists are unpaginated. |
+| 20 | Dashboard has counts only. No graphs, alerts, request feed or filters. |
+| 22 | Rate limit only on login. 11 backend tests, no frontend tests. |
+
+## 3. DB schema additions (additive; existing columns kept until all readers move)
+```
+-- Phase 2 (§3, §4, §6, §21)
+environments              + insert SIMULATION if missing
+server_networks           + is_primary bool (partial unique: one per server); ip_type adds 'additional'; 'vpn' shown as "VPN / NetBird"
+server_role_types(id, code, name, is_system)                 -- seeded with the 11 roles of §4; custom roles allowed
+server_roles(server_id, role_type_id)                        -- PK both; backfill from servers.role
+client_servers(client_id, server_id, usage dedicated|shared, notes)   -- backfill from servers.client_id
+clients                   + environment_id NULL, release_group_id NULL (FK added in Phase 5)
+application_instances  := application_versions + client_id, container_name, domain_id   (same table, new columns)
+databases(id, server_id, client_id NULL, engine, name, port, environment_id, notes)
+database_connections(instance_id, database_id)
+domain_routes(id, domain_id, proxy_server_id, upstream_server_id, upstream_instance_id NULL, upstream_port, path)
+-- Phase 4 (§7–§9)
+domains                   + monitor_enabled, check_interval_min, last_ok_at, last_fail_at, next_check_at
+ssl_checks(id, domain_id, checked_at, issuer, subject, valid_from, valid_to, days_left, status, https_ok, error)
+uptime_checks(id, domain_id, checked_at, dns_ok, resolved_ip, http_status, latency_ms, status, error)
+downtime_events(id, domain_id NULL, server_id NULL, started_at, ended_at, cause)
+servers / clients         + grafana_url, prometheus_instance (label); data origin shown: live | unavailable | manual
+-- Phase 5 (§11–§13)
+release_groups(id, name, description) ; release_group_members(group_id, client_id NULL, server_id NULL)
+application_versions      + component_kind (server|frontend|backend|worker|client_app|db_migration|image), github_url, status
+deployment_groups(id, name) ; deployment_group_targets(group_id, client_id NULL, server_id NULL, instance_id NULL)
+deployment_requests(id, client_id, environment_id, release_group_id, deployment_group_id, application_id, component_kind,
+                    current_version, requested_version, github_release_url, image_tag, notes, status,
+                    requested_by_id, reviewed_by_id, created_at, updated_at)
+deployment_request_targets(request_id, instance_id)          -- §21: one request → many components
+deployment_comments(id, request_id, user_id, body, created_at)
+deployment_runs(id, request_id, started_at, finished_at, status, triggered_by_id, external_run_url)
+deployment_logs(id, run_id, ts, level, message)
+-- Phase 6 (§14–§18)
+teams(id, name) ; team_members(team_id, user_id) ; team_clients(team_id, client_id)
+user_clients(user_id, client_id) + users.all_clients bool    -- same pattern as environment scoping
+ssh_profiles(id, server_id, username, port, auth_method, credential_id NULL, last_status, last_checked_at)
+notification_rules(id, event, recipients text[], enabled) ; notification_deliveries(id, event, recipient, status, error, sent_at)
+audit_logs                + module, old_values jsonb, new_values jsonb, server_id, client_id, deployment_request_id
+integrations              → app_settings keys (grafana, prometheus, uptime_kuma, github, deploy); tokens in secret_enc
+```
+Request status: `submitted → changes_requested ↺ | approved | rejected → deploying → succeeded | failed`.
+
+## 4. Phase checklists
+
+### Phase 1: Analysis (§1, §2) ✅
+- [x] Inspect code, data model, routes, RBAC, scheduler, UI
+- [x] `CLAUDE.md`, `docs/SPEC.md` (full spec), `docs/PLAN.md`
+
+### Phase 2: Servers & clients (§3, §4, §6, §21)
+- [ ] Migration 0003: tables/columns from the Phase 2 block above + backfills + `downgrade()`
+- [ ] Servers: spec field list (description = existing `purpose`), optional IPs, one primary, multi/custom roles
+- [ ] Settings: manage server role types (custom roles)
+- [ ] Clients: environment, app name, linked servers (dedicated/shared), instances (container, port, domain), databases + connections, Nginx routes
+- [ ] Client view (all infra + IPs + versions) and server view (hosted clients with app/container/port/db/domain/version)
+- [ ] Keep template wizard; make it write the new relations
+- [ ] Backup export/restore + Excel import cover the new tables
+- [ ] RBAC + audit on every new endpoint; tests: 12 clients on one server, shared DB, backfill up/down
+
+### Phase 3: Diagrams (§5)
+- [ ] Graph built only from saved relations (instances, databases, routes, dependencies). Templates are no longer used.
+- [ ] Client view + full infrastructure view. Nodes show name, IPs, roles, ports, domains. Directional arrows.
+- [ ] Shared DB/Nginx fan-in; several clients/DBs on one server
+- [ ] Regenerate (keeps manual notes/boxes), saved layout per view; export PNG, SVG, PDF
+
+### Phase 4: SSL & monitoring (§7, §8, §9, §18 integrations)
+- [ ] Review ssl-expiry-checker; write findings in PLAN; adapt cert fetch/parse into `health.py`
+- [ ] Domain create → auto SSL + uptime monitoring; scheduler runs due checks
+- [ ] SSL: issuer, from/to, days left, last/next check, HTTPS ok, thresholds 30/15/7/3 (settings), green/yellow/red/grey, history, recheck
+- [ ] Uptime: DNS, HTTP code, latency, errors, last ok/fail, downtime events, uptime %, interval per domain
+- [ ] Integration settings: Prometheus, Grafana, Uptime Kuma (URLs, tokens encrypted, test button)
+- [ ] Server metrics via Prometheus (allow-listed PromQL: CPU, RAM, disk, net, load, uptime, containers via cAdvisor); "unavailable" vs "manual" labels
+- [ ] Grafana / Uptime Kuma links on server and client pages
+
+### Phase 5: Versions & deployments (§11, §12, §13)
+- [ ] Release groups (clients + servers), component kinds, GitHub link, status, notes; manual edit + history
+- [ ] Group consistency: green if all same, yellow on mismatch; never compare across groups
+- [ ] Deployment groups (one-time setup); requests auto-fill targets from a group
+- [ ] Request form (§12 fields), developer "my requests", admin edit, comments, approve/reject/request changes, history
+- [ ] Deploy: fetch GitHub release → show proposed version → confirm → dispatch → logs via callback
+- [ ] Version records updated **only** on success; previous kept in history
+
+### Phase 6: Access, audit, email, SSH, settings (§14–§18)
+- [ ] Owner/Manager roles, teams (users in many teams), client + module scoping in `deps.py`
+- [ ] Audit: module, old/new, related server/client/deployment; filters; still read-only
+- [ ] Notification rules for the 10 §17 events, multiple recipients, delivery log; TLS/SSL option; Gmail "16 chars, no spaces" hint + strip spaces
+- [ ] SSH profiles, one-click `ssh://` link, connection status (TCP check), `ssh.connect` permission, audited
+- [ ] Central Settings with the 16 §18 sections (reuse existing pages as sections)
+
+### Phase 7: Dashboard & UI (§10, §19, §20)
+- [ ] White/grey/black theme, black sidebar, green/yellow/red/grey status tokens (dark theme kept)
+- [ ] Collapsible sidebar, §19 navigation order, global search (`/api/search`), notification panel
+- [ ] Server-side sort/filter/pagination on large lists; modals + confirm dialogs on destructive actions
+- [ ] Dashboard: §20 cards, graphs, release-group consistency, activity, requests, alerts; filters env/client/group; 1h/6h/24h/7d/30d
+- [ ] §10 graphs + client-wise reports
+
+### Phase 8: Testing & release (§22, §23)
+- [ ] Global API rate limit; validation review; error handling review
+- [ ] Regression, API, permission, deploy-workflow and security tests
+- [ ] Migrations: upgrade → downgrade → upgrade on a copy of real-shaped data
+- [ ] Performance check (lists with 1k+ rows, dashboard queries)
+- [ ] Backup/restore round-trip with new tables; README/INSTALL; bump to 3.0.0

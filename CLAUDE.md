@@ -1,0 +1,60 @@
+# TagID CloudOps (formerly TagID Infra Manager) — Agent Guide
+
+Upgrade in progress (ships as 3.0.0). Spec: `docs/SPEC.md` (§1–§24). Plan + checklist: `docs/PLAN.md`. Do one phase per session.
+
+## Stack
+- Backend: Python 3.12, FastAPI 0.115, SQLAlchemy 2.0 (sync, `Session`), Alembic, psycopg 3, Pydantic 2, httpx
+- Frontend: React 18 + TypeScript + Vite 5, react-router 6, @xyflow/react (diagrams), html-to-image (export). No UI kit; plain CSS in `frontend/src/styles.css`
+- DB: PostgreSQL 18 (`server-db` container on :5269, or external via `DB_*`)
+- Secrets: HashiCorp Vault KV v2 or local AES-256-GCM (`VAULT_PROVIDER`)
+- Docker Compose: UI :3006 (nginx, proxies /api) → API :8090 → DB; `tagid-portal-scheduler` = background worker
+
+## Structure
+```
+backend/app/
+  main.py          app, middleware (CSRF header, CSP, trusted networks), router registration
+  models.py        ALL ORM models (single file)       schemas.py  ALL Pydantic schemas (single file)
+  routers/*.py     one file per module; logic lives in routers (no service/CRUD layer)
+  permissions.py   permission CATALOG, built-in roles, seed data
+  deps.py          get_db, current principal, require("module.action"), environment scoping
+  audit.py         audit(db, action, entity...) + diff(before, after)
+  security.py      argon2, sessions, TOTP, encryption       health.py  TCP/HTTPS reachability checks
+  scheduler.py     worker loop (advisory lock): email reports, checks, daily snapshots
+  reports.py backup.py config.py db.py preflight.py secrets_init.py netutil.py
+backend/alembic/versions/   0001_initial_schema, 0002_clients_domains_... (both have downgrade())
+backend/tests/              end-to-end pytest against a real PostgreSQL
+frontend/src/  main.tsx (routes + Guard perm) · components/Layout.tsx (sidebar) · pages/*.tsx · lib/api.ts, types.ts, auth.tsx
+scripts/       init-env.sh, backup.sh, restore.sh, setup-db.sh
+```
+
+## Commands
+```bash
+# backend (disposable DB only — never a real one)
+cd backend && pip install -r requirements.txt pytest
+export DB_HOST=127.0.0.1 DB_PORT=55432 DB_USER=postgres DB_PASSWORD=pw DB_NAME=tagid_dev \
+  APP_SECRET_KEY=$(openssl rand -hex 32) VAULT_PROVIDER=local \
+  CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -base64 32) APP_ENV=development COOKIE_SECURE=false
+alembic upgrade head && pytest -q
+alembic downgrade -1 && alembic upgrade head      # every new migration must survive this
+uvicorn app.main:app --port 8080 --reload
+# frontend
+cd frontend && npm install && npm run dev          # :5173, proxies /api → :8080
+npm run build                                      # tsc -b + vite build: must pass
+```
+
+## Rules
+1. Never break existing features or endpoints. Extend; don't rename routes or columns that are in use.
+2. Migrations: one new file per phase, `down_revision` = current head, additive, with a working `downgrade()`.
+   Backfill existing data (e.g. `servers.role` → `server_roles`) inside the migration.
+3. Every new endpoint uses `require("<module>.<action>")`; add new codes to `permissions.CATALOG` and
+   the built-in roles. Respect environment scoping (`deps.py`) and client scoping once it exists.
+4. Every create/update/delete calls `audit(...)` with `diff(before, after)`. Never put secrets in audit, logs,
+   list responses, exports or the browser's storage.
+5. No fake or sample data in graphs/dashboards. If a data source isn't configured, show "not configured".
+6. Outbound calls (Prometheus, Grafana, Uptime Kuma, GitHub, SMTP) go through httpx with timeouts; their
+   URLs/tokens live in settings (`app_settings`, tokens encrypted).
+7. The portal never executes commands on real servers. Deployments run only through a configured, authorized
+   integration (e.g. GitHub Actions dispatch) and report back.
+8. Status colors: green = ok, yellow = warning, red = critical, grey = unknown/not checked.
+9. Keep `models.py`/`schemas.py` single files; append new classes in a section per module.
+10. Update `docs/PLAN.md` checkboxes and README module table when a phase lands. No production deploys.
