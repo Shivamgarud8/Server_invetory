@@ -2,15 +2,18 @@ import { useState } from "react";
 import { PageHead } from "../components/Layout";
 import { Field, Modal, useUi } from "../components/ui";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { invalidateLookups, useLoad } from "../lib/hooks";
 import type { CredentialType, Environment, ServerRoleType, Tag } from "../lib/types";
+import { MonitoringSettings } from "./SettingsMonitoring";
 
 type Kind = "environments" | "tags" | "credential-types" | "server-roles";
 
 export function SettingsPage() {
+  const { can } = useAuth();
   return (
     <>
-      <PageHead title="Settings" sub="Lookup lists used across the portal" />
+      <PageHead title="Settings" sub="Lookup lists, SSL thresholds and monitoring integrations" />
       <div className="grid grid-3">
         <LookupCard<Environment> kind="environments" title="Environments" blank={{ name: "", color: "#64748b", sort_order: 100, is_production: false }}
           render={(e) => <><span className="badge env" style={{ background: e.color }}>{e.name}</span>{e.is_production && <span className="badge danger">production</span>}<span className="small muted">order {e.sort_order}</span></>} />
@@ -21,6 +24,7 @@ export function SettingsPage() {
         <LookupCard<ServerRoleType> kind="server-roles" title="Server roles" blank={{ code: "", name: "", sort_order: 200, is_system: false }}
           render={(r) => <><b>{r.name}</b><span className="small muted mono">{r.code}</span>{r.is_system && <span className="badge gray">built-in</span>}</>} />
       </div>
+      {can("monitoring.manage") && <MonitoringSettings />}
     </>
   );
 }

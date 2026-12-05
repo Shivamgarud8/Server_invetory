@@ -34,7 +34,8 @@ _FIELDS = [
     "name", "hostname", "environment_id", "server_type", "provider", "location", "os_name",
     "os_version", "kernel_version", "architecture", "docker_version", "compose_version", "status", "owner",
     "purpose", "notes", "ssh_user", "ssh_port", "ssh_auth_method", "ssh_key_ref", "mount_points", "exposed_ports",
-    "firewall_notes", "backup_policy", "recovery_instructions",
+    "firewall_notes", "backup_policy", "recovery_instructions", "prometheus_instance", "cadvisor_instance",
+    "grafana_url",
 ]
 
 

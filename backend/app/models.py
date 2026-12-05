@@ -213,6 +213,7 @@ class Client(Base):
     runbook: Mapped[str | None] = mapped_column(Text)
     backup_policy: Mapped[str | None] = mapped_column(Text)
     recovery_plan: Mapped[str | None] = mapped_column(Text)
+    grafana_url: Mapped[str | None] = mapped_column(String(500))  # overrides the Grafana client link template
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts_upd()
 
@@ -267,6 +268,10 @@ class Server(Base):
     owner: Mapped[str | None] = mapped_column(String(128))
     purpose: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
+    # Monitoring identity: how this server is known to Prometheus (node_exporter / cAdvisor `instance` label)
+    prometheus_instance: Mapped[str | None] = mapped_column(String(255))
+    cadvisor_instance: Mapped[str | None] = mapped_column(String(255))
+    grafana_url: Mapped[str | None] = mapped_column(String(500))  # overrides the Grafana server link template
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _ts()
@@ -350,6 +355,24 @@ class Domain(Base):
     health_status: Mapped[str] = mapped_column(String(16), default="unknown")
     health_detail: Mapped[str | None] = mapped_column(String(255))
     health_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Automatic monitoring (every domain is registered on create; monitor_enabled turns it off)
+    monitor_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    check_interval_min: Mapped[int] = mapped_column(Integer, default=10, server_default=text("10"))
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_fail_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dns_ok: Mapped[bool | None] = mapped_column(Boolean)
+    resolved_ip: Mapped[str | None] = mapped_column(String(64))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    # Latest SSL check; ssl_expires_at (above) is filled by the check, or typed by hand when never checked
+    ssl_status: Mapped[str] = mapped_column(String(16), default="unknown", server_default="unknown")
+    ssl_issuer: Mapped[str | None] = mapped_column(String(255))
+    ssl_subject: Mapped[str | None] = mapped_column(String(255))
+    ssl_valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ssl_error: Mapped[str | None] = mapped_column(String(255))
+    ssl_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    https_ok: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts_upd()
 
@@ -386,6 +409,53 @@ class DomainRoute(Base):
             return None
         who = f" [{i.client.name}]" if i.client else ""
         return f"{i.application.name} / {i.component}{who}" + (f" @ {i.server.name}" if i.server else "")
+
+
+# ---------------------------------------------------------------- monitoring history
+
+
+class SslCheck(Base):
+    __tablename__ = "ssl_checks"
+    __table_args__ = (Index("ix_ssl_checks_domain_time", "domain_id", "checked_at"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"))
+    checked_at: Mapped[datetime] = _ts()
+    status: Mapped[str] = mapped_column(String(16))  # valid | expiring | expired | invalid | unknown
+    issuer: Mapped[str | None] = mapped_column(String(255))
+    subject: Mapped[str | None] = mapped_column(String(255))
+    valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    days_left: Mapped[int | None] = mapped_column(Integer)
+    trusted: Mapped[bool | None] = mapped_column(Boolean)
+    error: Mapped[str | None] = mapped_column(String(255))
+    triggered_by: Mapped[str] = mapped_column(String(64), default="scheduler")
+
+
+class UptimeCheck(Base):
+    __tablename__ = "uptime_checks"
+    __table_args__ = (Index("ix_uptime_checks_domain_time", "domain_id", "checked_at"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"))
+    checked_at: Mapped[datetime] = _ts()
+    status: Mapped[str] = mapped_column(String(16))  # up | down
+    dns_ok: Mapped[bool | None] = mapped_column(Boolean)
+    resolved_ip: Mapped[str | None] = mapped_column(String(64))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(String(255))
+
+
+class DowntimeEvent(Base):
+    """A domain outage window: opened by the first failed uptime check, closed by the next successful one."""
+
+    __tablename__ = "downtime_events"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cause: Mapped[str | None] = mapped_column(String(255))
+
+    domain: Mapped["Domain"] = relationship(lazy="joined")
 
 
 # ---------------------------------------------------------------- credentials

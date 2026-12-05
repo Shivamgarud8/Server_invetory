@@ -72,12 +72,14 @@ def cred_key(c: Credential) -> str:
 # ---------------------------------------------------------------- serialisers (also used to diff on import)
 
 CLIENT_F = ["name", "code", "description", "architecture_type", "color", "contact", "notes", "runbook",
-            "backup_policy", "recovery_plan"]
+            "backup_policy", "recovery_plan", "grafana_url"]
 SERVER_F = ["name", "hostname", "server_type", "provider", "location", "os_name", "os_version",
             "kernel_version", "architecture", "docker_version", "compose_version", "status", "owner", "purpose",
             "notes", "ssh_user", "ssh_port", "ssh_auth_method", "ssh_key_ref", "mount_points", "exposed_ports",
-            "firewall_notes", "backup_policy", "recovery_instructions"]
-DOMAIN_F = ["name", "record_type", "target", "dns_provider", "ssl_provider", "ssl_expires_at", "purpose", "notes"]
+            "firewall_notes", "backup_policy", "recovery_instructions", "prometheus_instance", "cadvisor_instance",
+            "grafana_url"]
+DOMAIN_F = ["name", "record_type", "target", "dns_provider", "ssl_provider", "ssl_expires_at", "purpose", "notes",
+            "monitor_enabled", "check_interval_min"]
 SERVICE_F = ["component", "current_version", "previous_version", "image", "service_type", "port", "protocol",
              "health_url", "container_name", "notes"]
 CRED_F = ["name", "category", "host", "port", "username", "url", "service", "description", "owner", "status",

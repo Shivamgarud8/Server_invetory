@@ -120,13 +120,15 @@ interface SF {
   firewall_notes: string; backup_policy: string; recovery_instructions: string;
   os_name: string; os_version: string; kernel_version: string; architecture: string; docker_version: string;
   compose_version: string; status: string; owner: string; purpose: string; notes: string;
+  prometheus_instance: string; cadvisor_instance: string; grafana_url: string;
   cpu_cores: string; ram_gb: string; disk_gb: string; disk_usage_pct: string;
   networks: { ip_type: Network["ip_type"]; ip_address: string; label: string; is_primary: boolean }[]; tag_ids: number[];
 }
 
 const TEXT_FIELDS = ["name", "hostname", "server_type", "provider", "location", "os_name", "os_version", "kernel_version", "architecture",
   "docker_version", "compose_version", "status", "owner", "purpose", "notes", "ssh_user", "ssh_auth_method", "ssh_key_ref", "mount_points",
-  "exposed_ports", "firewall_notes", "backup_policy", "recovery_instructions"] as const;
+  "exposed_ports", "firewall_notes", "backup_policy", "recovery_instructions", "prometheus_instance", "cadvisor_instance",
+  "grafana_url"] as const;
 
 export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { initial: Server | null; defaultClientId?: number; onClose: () => void; onSaved: (s: Server) => void }) {
   const { data: clients } = useLoad(() => api.get<Client[]>("/clients").catch(() => [] as Client[]));
@@ -147,6 +149,7 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
     os_name: initial?.os_name || "", os_version: initial?.os_version || "", kernel_version: initial?.kernel_version || "",
     architecture: initial?.architecture || "", docker_version: initial?.docker_version || "", compose_version: initial?.compose_version || "",
     status: initial?.status || "Active", owner: initial?.owner || "", purpose: initial?.purpose || "", notes: initial?.notes || "",
+    prometheus_instance: initial?.prometheus_instance || "", cadvisor_instance: initial?.cadvisor_instance || "", grafana_url: initial?.grafana_url || "",
     cpu_cores: initial?.spec?.cpu_cores != null ? String(initial.spec.cpu_cores) : "", ram_gb: initial?.spec?.ram_gb != null ? String(+initial.spec.ram_gb) : "",
     disk_gb: initial?.spec?.disk_gb != null ? String(+initial.spec.disk_gb) : "",
     disk_usage_pct: initial?.spec?.disk_usage_pct != null ? String(+initial.spec.disk_usage_pct) : "",
@@ -266,7 +269,12 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
         <Field label="Private key reference"><input value={f.ssh_key_ref} onChange={(e) => set("ssh_key_ref", e.target.value)} placeholder="1Password: Snitch prod key / ~/.ssh/snitch.pem" /></Field>
         <p className="full small muted" style={{ margin: 0 }}>Store only where the key lives — never paste a private key here. SSH passwords go in Password Management.</p>
 
-        <div className="form-section">CPU / RAM / Disk</div>
+        <div className="form-section">Monitoring (optional)</div>
+        <Field label="Prometheus instance (node_exporter)"><input className="mono" value={f.prometheus_instance} onChange={(e) => set("prometheus_instance", e.target.value)} placeholder="10.0.0.5:9100 — exactly as in Prometheus" /></Field>
+        <Field label="cAdvisor instance"><input className="mono" value={f.cadvisor_instance} onChange={(e) => set("cadvisor_instance", e.target.value)} placeholder="10.0.0.5:8080" /></Field>
+        <Field label="Grafana dashboard URL" full><input value={f.grafana_url} onChange={(e) => set("grafana_url", e.target.value)} placeholder="Leave empty to use the Grafana link template from Settings" /></Field>
+
+        <div className="form-section">CPU / RAM / Disk (typed in, shown as “manual”)</div>
         <Field label="CPU cores"><input type="number" min={0} value={f.cpu_cores} onChange={(e) => set("cpu_cores", e.target.value)} /></Field>
         <Field label="RAM (GB)"><input type="number" min={0} step="0.5" value={f.ram_gb} onChange={(e) => set("ram_gb", e.target.value)} /></Field>
         <Field label="Disk (GB)"><input type="number" min={0} value={f.disk_gb} onChange={(e) => set("disk_gb", e.target.value)} /></Field>

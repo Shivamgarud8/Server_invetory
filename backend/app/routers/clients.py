@@ -35,7 +35,7 @@ from .servers import build_networks, get_role_types
 router = APIRouter(prefix="/api", tags=["clients"])
 
 _CLIENT_FIELDS = ["name", "code", "description", "architecture_type", "environment_id", "color", "contact", "notes",
-                  "runbook", "backup_policy", "recovery_plan"]
+                  "runbook", "backup_policy", "recovery_plan", "grafana_url"]
 
 
 def client_server_ids(client_id: int):
@@ -167,8 +167,19 @@ def _apply_domain(db: Session, p: Principal, d: Domain, body: DomainIn) -> None:
         srv = db.get(Server, body.server_id)
         if not srv or not p.can_env(srv.environment_id):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown server")
+    renamed = d.name != body.name
+    interval_changed = d.check_interval_min != body.check_interval_min
     for k, v in body.model_dump().items():
+        if k == "ssl_expires_at" and not renamed and d.ssl_checked_at and d.ssl_issuer:
+            continue  # a checked certificate's date is authoritative; the hand-typed one only fills the gap
         setattr(d, k, v)
+    if renamed:  # another host: forget the old host's results, check it on the next scheduler tick
+        for f in ("ssl_issuer", "ssl_subject", "ssl_valid_from", "ssl_error", "ssl_checked_at", "https_ok",
+                  "dns_ok", "resolved_ip", "http_status", "latency_ms"):
+            setattr(d, f, None)
+        d.ssl_status = "unknown"
+    if renamed or interval_changed:
+        d.next_check_at = None  # due now: the scheduler picks it up on its next tick (new domains too)
     if srv is not None:
         if d.client_id is None and len(srv.client_links) == 1:  # a dedicated server tells us the client
             d.client_id = srv.client_links[0].client_id

@@ -14,6 +14,16 @@ def _blank_to_none(v):
     return v.strip() if isinstance(v, str) else v
 
 
+def _http_url(v):
+    v = _blank_to_none(v)
+    if v is not None and not v.lower().startswith(("http://", "https://")):
+        raise ValueError("Must start with http:// or https://")
+    return v
+
+
+PROM_INSTANCE = r"^[A-Za-z0-9._-]{1,200}(:\d{1,5})?$"
+
+
 # ---------------------------------------------------------------- lookups
 
 
@@ -214,9 +224,11 @@ class ClientIn(BaseModel):
     runbook: str | None = None
     backup_policy: str | None = None
     recovery_plan: str | None = None
+    grafana_url: str | None = Field(default=None, max_length=500)
 
     _b = field_validator("code", "description", "contact", "notes", "runbook", "backup_policy", "recovery_plan",
                          mode="before")(_blank_to_none)
+    _u = field_validator("grafana_url", mode="before")(_http_url)
 
 
 class ClientBrief(ORM):
@@ -238,6 +250,7 @@ class ClientOut(ORM):
     runbook: str | None
     backup_policy: str | None
     recovery_plan: str | None
+    grafana_url: str | None = None
     created_at: datetime
     updated_at: datetime
     server_count: int = 0
@@ -337,6 +350,9 @@ class ServerIn(BaseModel):
     owner: str | None = None
     purpose: str | None = None
     notes: str | None = None
+    prometheus_instance: str | None = Field(default=None, pattern=PROM_INSTANCE)
+    cadvisor_instance: str | None = Field(default=None, pattern=PROM_INSTANCE)
+    grafana_url: str | None = Field(default=None, max_length=500)
     spec: SpecIn = SpecIn()
     networks: list[NetworkIn] = []
     tag_ids: list[int] = []
@@ -363,8 +379,9 @@ class ServerIn(BaseModel):
         "hostname", "provider", "location", "os_name", "os_version", "kernel_version", "architecture",
         "docker_version", "compose_version", "owner", "purpose", "notes", "ssh_user", "ssh_auth_method",
         "ssh_key_ref", "mount_points", "exposed_ports", "firewall_notes", "backup_policy", "recovery_instructions",
-        mode="before",
+        "prometheus_instance", "cadvisor_instance", mode="before",
     )(_blank_to_none)
+    _u = field_validator("grafana_url", mode="before")(_http_url)
 
 
 class ServerBrief(ORM):
@@ -406,6 +423,9 @@ class ServerOut(ORM):
     owner: str | None
     purpose: str | None
     notes: str | None
+    prometheus_instance: str | None = None
+    cadvisor_instance: str | None = None
+    grafana_url: str | None = None
     spec: SpecIn | None
     networks: list[NetworkOut]
     tags: list[TagOut]
@@ -634,9 +654,11 @@ class DomainIn(BaseModel):
     target: str | None = None
     dns_provider: str | None = None
     ssl_provider: str | None = None
-    ssl_expires_at: date | None = None
+    ssl_expires_at: date | None = None  # typed by hand; replaced by the certificate's date after the first check
     purpose: str | None = None
     notes: str | None = None
+    monitor_enabled: bool = True
+    check_interval_min: int = Field(default=10, ge=1, le=1440)
 
     _b = field_validator("target", "dns_provider", "ssl_provider", "purpose", "notes", mode="before")(_blank_to_none)
 
@@ -681,6 +703,22 @@ class DomainOut(ORM):
     health_status: str
     health_detail: str | None
     health_checked_at: datetime | None
+    monitor_enabled: bool = True
+    check_interval_min: int = 10
+    next_check_at: datetime | None = None
+    last_ok_at: datetime | None = None
+    last_fail_at: datetime | None = None
+    dns_ok: bool | None = None
+    resolved_ip: str | None = None
+    http_status: int | None = None
+    latency_ms: int | None = None
+    ssl_status: str = "unknown"
+    ssl_issuer: str | None = None
+    ssl_subject: str | None = None
+    ssl_valid_from: datetime | None = None
+    ssl_error: str | None = None
+    ssl_checked_at: datetime | None = None
+    https_ok: bool | None = None
     routes: list[RouteOut] = []
 
 
@@ -731,6 +769,46 @@ class ClientServerIn(BaseModel):
 
 
 # ---------------------------------------------------------------- audit
+
+
+# ---------------------------------------------------------------- monitoring & integrations
+
+
+class SslSettingsIn(BaseModel):
+    thresholds: list[int] = Field(default=[30, 15, 7, 3], min_length=1, max_length=8)
+    check_hours: int = Field(default=12, ge=1, le=168)
+    history_days: int = Field(default=365, ge=30, le=1825)
+
+    @field_validator("thresholds")
+    @classmethod
+    def _thresholds(cls, v: list[int]) -> list[int]:
+        if any(t < 1 or t > 365 for t in v):
+            raise ValueError("Thresholds must be between 1 and 365 days")
+        return sorted(set(v), reverse=True)
+
+
+class IntegrationIn(BaseModel):
+    """One shape for all integrations; fields that do not apply to a kind are ignored."""
+
+    enabled: bool = False
+    url: str = Field(default="", max_length=500)
+    verify_tls: bool = True
+    token: str | None = None  # None = keep, "" = clear
+    auth: str = Field(default="none", pattern=r"^(none|bearer|basic)$")  # Prometheus
+    username: str = Field(default="", max_length=128)  # Prometheus basic auth
+    disk_mountpoint: str = Field(default="/", pattern=r"^/[A-Za-z0-9._/-]{0,100}$")  # Prometheus
+    server_link_template: str = Field(default="", max_length=500)  # Grafana
+    client_link_template: str = Field(default="", max_length=500)  # Grafana
+
+    _u = field_validator("url", "server_link_template", "client_link_template", mode="before")(
+        lambda v: _http_url(v) or "")
+
+    @field_validator("url")
+    @classmethod
+    def _need_url(cls, v: str, info) -> str:
+        if info.data.get("enabled") and not v:
+            raise ValueError("A URL is required to enable this integration")
+        return v.rstrip("/")
 
 
 class AuditOut(ORM):

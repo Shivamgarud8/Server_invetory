@@ -6,7 +6,8 @@ import { ClientChip, ClientChips, Empty, EnvBadge, HealthBadge, RoleChips, Share
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
-import type { AuditEntry, Credential, Deployment, Server } from "../lib/types";
+import { ExtLink, LiveTag, RangePicker, TimeChart, fmtBytes, fmtDuration, fmtPct, grafanaServerUrl, useIntegrationLinks } from "../components/monitoring";
+import type { AuditEntry, Credential, Deployment, MetricRange, Server, ServerMetricHistory } from "../lib/types";
 import { IP_TYPE_LABEL, ServerForm, useRoleNames } from "./Servers";
 
 export function ServerDetail() {
@@ -23,6 +24,7 @@ export function ServerDetail() {
   );
   const [editing, setEditing] = useState(false);
   const roleNames = useRoleNames();
+  const links = useIntegrationLinks();
 
   if (error) return <div className="card card-pad empty">{error}</div>;
   if (!s) return null;
@@ -43,6 +45,7 @@ export function ServerDetail() {
     <>
       <PageHead title={s.name} sub={<span className="row wrap"><ClientChips clients={s.clients} /><SharedBadge shared={s.shared} count={s.clients.length} /><EnvBadge env={s.environment} /> <StatusBadge status={s.status} /> <HealthBadge status={s.health_status} detail={s.health_detail} at={s.health_checked_at} /> <RoleChips roles={s.roles} names={roleNames} /> <span>{s.server_type}</span> <TagChips tags={s.tags} /></span>}>
         <Link to="/servers" className="btn">← Servers</Link>
+        <ExtLink href={grafanaServerUrl(links, s)}>Grafana</ExtLink>
         <button className="btn" onClick={() => {
           const { id: _id, created_at: _c, updated_at: _u, credential_count: _cc, deployment_count: _dc, health_status: _h, health_detail: _hd, health_checked_at: _hc, ...rest } = s;
           const blob = new Blob([JSON.stringify({ ...rest, environment: s.environment.name, clients: s.clients.map((c) => c.name), tags: s.tags.map((t) => t.name) }, null, 2)], { type: "application/json" });
@@ -52,6 +55,7 @@ export function ServerDetail() {
         {can("servers.update") && <button className="btn primary" onClick={() => setEditing(true)}>Edit</button>}
       </PageHead>
 
+      <div className="row" style={{ marginBottom: 6 }}><span className="small muted">Inventory sizing</span> <LiveTag state="manual" /></div>
       <div className="grid grid-3" style={{ marginBottom: 16 }}>
         <div className="card stat"><div className="label">CPU</div><div className="value">{spec?.cpu_cores ?? "–"}</div><div className="sub">cores</div></div>
         <div className="card stat"><div className="label">RAM</div><div className="value">{spec?.ram_gb != null ? +spec.ram_gb : "–"}</div><div className="sub">GB</div></div>
@@ -61,6 +65,8 @@ export function ServerDetail() {
           {spec?.disk_usage_pct != null && <div className="bar" style={{ marginTop: 6 }}><div style={{ width: `${spec.disk_usage_pct}%`, background: +spec.disk_usage_pct > 85 ? "var(--danger)" : +spec.disk_usage_pct > 70 ? "var(--warn)" : "var(--ok)" }} /></div>}
         </div>
       </div>
+
+      {can("monitoring.view") && <ServerMetricsPanel server={s} />}
 
       <div className="grid grid-2">
         <div className="card card-pad">
@@ -80,6 +86,7 @@ export function ServerDetail() {
             <dt>Provider</dt><dd>{s.provider || "—"}</dd>
             <dt>Location</dt><dd>{s.location || "—"}</dd>
             <dt>Owner</dt><dd>{s.owner || "—"}</dd>
+            <dt>Prometheus</dt><dd className="mono small">{[s.prometheus_instance && `node ${s.prometheus_instance}`, s.cadvisor_instance && `cAdvisor ${s.cadvisor_instance}`].filter(Boolean).join(" · ") || "—"}</dd>
             <dt>Description</dt><dd>{s.purpose || "—"}</dd>
             <dt>Notes</dt><dd style={{ whiteSpace: "pre-wrap" }}>{s.notes || "—"}</dd>
           </dl>
@@ -209,6 +216,64 @@ function HostedClients({ serverId }: { serverId: number }) {
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+/** Live metrics from Prometheus (node_exporter + cAdvisor). Says why when there is nothing to show. */
+function ServerMetricsPanel({ server }: { server: Server }) {
+  const [range, setRange] = useState<MetricRange>("1h");
+  const { data, loading } = useLoad(() => api.get<ServerMetricHistory>(`/servers/${server.id}/metrics`, { range }), [server.id, range]);
+  const ser = (k: keyof ServerMetricHistory["series"]) => data?.series[k] || [];
+  const last = (k: keyof ServerMetricHistory["series"]) => [...ser(k)].reverse().find(([, v]) => v != null)?.[1] ?? null;
+  const why: Record<string, string> = {
+    no_instance: "Set the Prometheus instance label (and cAdvisor, if used) on this server to show live metrics.",
+    not_configured: "Prometheus is not configured. An admin can add it under Settings → Integrations.",
+    no_data: "Prometheus answered but has no data for this instance label. Check that the label matches the target exactly.",
+    error: `Prometheus could not be queried${data?.error ? `: ${data.error}` : ""}.`,
+  };
+  return (
+    <div className="card card-pad" style={{ marginBottom: 16 }}>
+      <div className="row wrap" style={{ marginBottom: 10, gap: 10 }}>
+        <h2 style={{ margin: 0 }}>Live metrics</h2>
+        {data && <LiveTag state={data.state} />}
+        <span className="spacer" />
+        {data?.state === "live" && <RangePicker value={range} onChange={setRange} />}
+      </div>
+      {!data ? <Empty>{loading ? "Loading…" : "Could not load metrics."}</Empty> : data.state !== "live" ? <div className="small muted">{why[data.state]}</div> : (
+        <>
+          <div className="grid grid-4" style={{ marginBottom: 12 }}>
+            <div className="card stat"><div className="label">Status</div><div className="value">{last("up") == null ? "—" : last("up")! >= 1 ? "up" : "down"}</div></div>
+            <div className="card stat"><div className="label">Uptime</div><div className="value">{fmtDuration(last("uptime_s"))}</div></div>
+            <div className="card stat"><div className="label">Load (1m)</div><div className="value">{last("load1")?.toFixed(2) ?? "—"}</div></div>
+            <div className="card stat"><div className="label">Containers running</div><div className="value">{last("containers") ?? "—"}</div></div>
+          </div>
+          <div className="grid grid-2">
+            {ser("cpu_pct").length > 0 && <TimeChart title="CPU usage" format={(v) => fmtPct(v, 0)} domain={[0, 100]} series={[{ key: "cpu", label: "CPU", slot: 1, points: ser("cpu_pct") }]} />}
+            {ser("ram_pct").length > 0 && <TimeChart title="RAM usage" format={(v) => fmtPct(v, 0)} domain={[0, 100]} series={[{ key: "ram", label: "RAM", slot: 1, points: ser("ram_pct") }]} />}
+            {ser("disk_pct").length > 0 && <TimeChart title="Disk usage" format={(v) => fmtPct(v, 0)} domain={[0, 100]} series={[{ key: "disk", label: "Disk", slot: 1, points: ser("disk_pct") }]} />}
+            {ser("load1").length > 0 && <TimeChart title="Load average (1m)" format={(v) => v.toFixed(1)} series={[{ key: "load", label: "Load", slot: 1, points: ser("load1") }]} />}
+            {(ser("net_in_bps").length > 0 || ser("net_out_bps").length > 0) && (
+              <TimeChart title="Network traffic" format={(v) => fmtBytes(v, true)} series={[
+                { key: "in", label: "In", slot: 1, points: ser("net_in_bps") },
+                { key: "out", label: "Out", slot: 2, dashed: true, points: ser("net_out_bps") },
+              ]} />
+            )}
+            {ser("containers").length > 0 && <TimeChart title="Running containers" format={(v) => String(Math.round(v))} series={[{ key: "c", label: "Containers", slot: 1, points: ser("containers") }]} />}
+          </div>
+          {data.containers.length > 0 && (
+            <div className="table-wrap" style={{ marginTop: 12 }}>
+              <table className="tbl">
+                <thead><tr><th>Container</th><th>CPU</th><th>Memory</th><th>Last seen</th></tr></thead>
+                <tbody>{data.containers.map((c) => (
+                  <tr key={c.name}><td className="mono">{c.name}</td><td>{fmtPct(c.cpu_pct)}</td><td>{fmtBytes(c.mem_bytes)}</td>
+                    <td className="small">{c.last_seen_s == null ? "—" : c.last_seen_s < 120 ? <span className="badge ok">● running</span> : <span className="badge warn">▲ {fmtDuration(c.last_seen_s)} ago</span>}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

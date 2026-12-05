@@ -14,8 +14,8 @@ from .models import Role, User, UserSession
 from .netutil import client_ip, ip_allowed
 from .permissions import SUPER_ADMIN, seed
 from .routers import (
-    audit_logs, auth, backup, clients, credentials, dashboard, importer, infrastructure, lookups, reports, servers, users,
-    versions,
+    audit_logs, auth, backup, clients, credentials, dashboard, importer, infrastructure, lookups, monitoring, reports,
+    servers, users, versions,
 )
 from .security import get_vault, hash_password, password_policy_errors
 
@@ -112,5 +112,5 @@ def health():
 
 
 for r in (auth, users, lookups, clients, infrastructure, servers, credentials, versions, dashboard, audit_logs, importer,
-          backup, reports):
+          backup, reports, monitoring):
     app.include_router(r.router)

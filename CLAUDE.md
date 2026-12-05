@@ -4,7 +4,7 @@ Upgrade in progress (ships as 3.0.0). Spec: `docs/SPEC.md` (§1–§24). Plan + 
 
 ## Stack
 - Backend: Python 3.12, FastAPI 0.115, SQLAlchemy 2.0 (sync, `Session`), Alembic, psycopg 3, Pydantic 2, httpx
-- Frontend: React 18 + TypeScript + Vite 5, react-router 6, @xyflow/react (diagrams), html-to-image (export). No UI kit; plain CSS in `frontend/src/styles.css`
+- Frontend: React 18 + TypeScript + Vite 5, react-router 6, @xyflow/react (diagrams), html-to-image (export), recharts (charts). No UI kit; plain CSS in `frontend/src/styles.css`
 - DB: PostgreSQL 18 (`server-db` container on :5269, or external via `DB_*`)
 - Secrets: HashiCorp Vault KV v2 or local AES-256-GCM (`VAULT_PROVIDER`)
 - Docker Compose: UI :3006 (nginx, proxies /api) → API :8090 → DB; `tagid-portal-scheduler` = background worker
@@ -19,11 +19,15 @@ backend/app/
   deps.py          get_db, current principal, require("module.action"), environment scoping
   audit.py         audit(db, action, entity...) + diff(before, after)
   security.py      argon2, sessions, TOTP, encryption       health.py  TCP/HTTPS reachability checks
+  monitoring.py    domain SSL + uptime checks, downtime events, history pruning
+  integrations.py  Prometheus (allow-listed PromQL) / Grafana / Uptime Kuma; settings in app_settings
+  architecture.py  relation-based diagram graph
   scheduler.py     worker loop (advisory lock): email reports, checks, daily snapshots
   reports.py backup.py config.py db.py preflight.py secrets_init.py netutil.py
-backend/alembic/versions/   0001_initial_schema, 0002_clients_domains_... (both have downgrade())
+backend/alembic/versions/   0001 … 0004 (each has downgrade())
 backend/tests/              end-to-end pytest against a real PostgreSQL
 frontend/src/  main.tsx (routes + Guard perm) · components/Layout.tsx (sidebar) · pages/*.tsx · lib/api.ts, types.ts, auth.tsx
+               components/monitoring.tsx (badges, links) · TimeChart.tsx (recharts, lazy-loaded)
 scripts/       init-env.sh, backup.sh, restore.sh, setup-db.sh
 ```
 

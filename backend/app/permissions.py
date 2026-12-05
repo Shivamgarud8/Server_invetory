@@ -51,6 +51,11 @@ CATALOG: dict[str, list[tuple[str, str]]] = {
         ("restore", "Import / restore inventory and recovery bundles"),
     ],
     "reports": [("manage", "Configure email reports, SMTP and status checks")],
+    "monitoring": [
+        ("view", "View SSL, uptime, downtime and server metrics"),
+        ("check", "Re-run SSL and uptime checks"),
+        ("manage", "Configure SSL thresholds and Prometheus / Grafana / Uptime Kuma integrations"),
+    ],
 }
 
 ALL_CODES = [f"{m}.{a}" for m, actions in CATALOG.items() for a, _ in actions]
@@ -72,19 +77,20 @@ BUILTIN_ROLES: dict[str, tuple[str, list[str]]] = {
             "versions.view", "versions.create", "versions.update", "versions.delete",
             "credentials.view", "credentials.view_password", "credentials.create", "credentials.update",
             "import.run", "backup.export",
+            "monitoring.view", "monitoring.check",
         ],
     ),
     "Developer": (
         "View servers and versions; credential list without passwords",
-        ["dashboard.view", "clients.view", "servers.view", "versions.view", "credentials.view"],
+        ["dashboard.view", "clients.view", "servers.view", "versions.view", "credentials.view", "monitoring.view"],
     ),
     "Auditor": (
         "Read-only access plus audit logs",
         ["dashboard.view", "clients.view", "servers.view", "versions.view", "credentials.view", "users.view",
-         "audit.view", "backup.export"],
+         "audit.view", "backup.export", "monitoring.view"],
     ),
     "Viewer": ("Read-only access to inventory and versions",
-               ["dashboard.view", "clients.view", "servers.view", "versions.view"]),
+               ["dashboard.view", "clients.view", "servers.view", "versions.view", "monitoring.view"]),
 }
 
 DEFAULT_ENVIRONMENTS = [

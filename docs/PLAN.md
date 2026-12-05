@@ -118,14 +118,30 @@ Request status: `submitted → changes_requested ↺ | approved | rejected → d
 - [x] Shared DB/Nginx fan-in; several clients/DBs on one server
 - [x] Regenerate (keeps manual notes/boxes), saved layout per view; export PNG, SVG, PDF
 
-### Phase 4: SSL & monitoring (§7, §8, §9, §18 integrations)
-- [ ] Review ssl-expiry-checker; write findings in PLAN; adapt cert fetch/parse into `health.py`
-- [ ] Domain create → auto SSL + uptime monitoring; scheduler runs due checks
-- [ ] SSL: issuer, from/to, days left, last/next check, HTTPS ok, thresholds 30/15/7/3 (settings), green/yellow/red/grey, history, recheck
-- [ ] Uptime: DNS, HTTP code, latency, errors, last ok/fail, downtime events, uptime %, interval per domain
-- [ ] Integration settings: Prometheus, Grafana, Uptime Kuma (URLs, tokens encrypted, test button)
-- [ ] Server metrics via Prometheus (allow-listed PromQL: CPU, RAM, disk, net, load, uptime, containers via cAdvisor); "unavailable" vs "manual" labels
-- [ ] Grafana / Uptime Kuma links on server and client pages
+### Phase 4: SSL & monitoring (§7, §8, §9, §18 integrations) ✅
+- [x] Review ssl-expiry-checker (findings below); cert fetch/parse adapted into `monitoring.py` (not `health.py`: that file keeps the server TCP check)
+- [x] Domain create → auto SSL + uptime monitoring; scheduler runs due checks
+- [x] SSL: issuer, from/to, days left, last/next check, HTTPS ok, thresholds 30/15/7/3 (settings), green/yellow/red/grey, history, recheck
+- [x] Uptime: DNS, HTTP code, latency, errors, last ok/fail, downtime events, uptime %, interval per domain
+- [x] Integration settings: Prometheus, Grafana, Uptime Kuma (URLs, tokens encrypted, test button)
+- [x] Server metrics via Prometheus (allow-listed PromQL: CPU, RAM, disk, net, load, uptime, containers via cAdvisor); "unavailable" vs "manual" labels
+- [x] Grafana / Uptime Kuma links on server and client pages; Uptime Kuma monitors listed and matched to domains
+
+**ssl-expiry-checker review.** One 4.7k-line `ssl_monitor.py`: JSON files for domains/results, its own web UI, SMTP alerts,
+a thread scheduler and a PID lock. Cert check = `socket` + verified `ssl` handshake → `getpeercert()['notAfter']` parsed as text →
+days left → Expired/Critical/High/Warning/Healthy, 3 retries. Reused: the handshake + days-left + threshold idea. Not reused:
+storage, UI, scheduler, alerts (we have PostgreSQL, the scheduler container and Phase 6 notifications). Fixed on adaptation:
+a verified handshake fails on expired/untrusted certificates, so the original can never report "Expired" with a date; we
+re-read the certificate with an unverified, read-only handshake and parse it with `cryptography.x509`. Note: that repo
+commits `.env`, logs and results files; nothing from them was copied.
+
+**Decisions (Phase 4).**
+- `domains.ssl_expires_at` stays the single expiry field: the check fills it, a hand-typed date is shown as *manual* until then.
+- Uptime results are only `up`/`down` (timeout, TLS failure, DNS failure, 5xx = down after one retry). No "unknown" value is stored.
+- `downtime_events` are for domains only. The server check is a TCP probe of the SSH port whose real-outage result is a
+  timeout ("unknown"), so server rows would never record real outages. Server up/down comes from Prometheus `up` instead.
+- History is pruned daily (uptime 90 days, SSL 365 days; both configurable).
+- New permissions `monitoring.view / check / manage`; existing endpoints keep their old permission codes.
 
 ### Phase 5: Versions & deployments (§11, §12, §13)
 - [ ] Release groups (clients + servers), component kinds, GitHub link, status, notes; manual edit + history

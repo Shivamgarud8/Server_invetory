@@ -13,8 +13,10 @@ Browser ──http──▶ :3006 tagid-portal-frontend (React UI, forwards /api
 | Module | What it does |
 |---|---|
 | **Clients & Architecture** | One workspace per client (e.g. Snitch) with its servers, services, domains, credentials, runbook and disaster-recovery plan. An **interactive architecture diagram** is generated automatically from the inventory (Internet → domains → proxy → application servers with their services → databases). You can drag, resize, recolour and rename nodes, add boxes, notes and manual connections, switch between a Technical (dark) and a Professional (light) theme, save the layout per client, and export it as PNG or PDF. **Double-click** a server or service to see its IPs, SSH command, services and credentials (with Show/Copy, subject to permissions). A **template wizard** (single server / three-tier / shared database / custom) pre-fills servers and services for you to edit before anything is created. |
-| **Domains & DNS** | Domains mapped to clients and servers, with record type, target, DNS/SSL provider, SSL expiry and HTTPS status. |
-| **Monitoring** | Agent-free reachability checks run by the scheduler or on demand: TCP to each server's SSH port, HTTPS to each domain. A timeout counts as *unknown*, not as down. |
+| **Domains & DNS** | Domains mapped to clients and servers, with record type, target, DNS/SSL provider and Nginx routes. Every domain is monitored automatically. |
+| **SSL certificates** | Issuer, valid from/to, days left, HTTPS status, last/next check and history for every domain. Expired and untrusted certificates are read and reported as such. Configurable warning thresholds (default 30/15/7/3 days); recheck on demand. |
+| **Uptime** | Per-domain DNS, HTTP status, response time, last OK/failed check, uptime % (24h/7d/30d), downtime events and an availability/latency history. Check interval per domain. |
+| **Monitoring** | Server reachability (TCP to the SSH port; a timeout counts as *unknown*). Live CPU, RAM, disk, network, load, uptime and containers from your existing Prometheus (node_exporter, cAdvisor) with 1h–30d charts; Grafana links per server/client; Uptime Kuma monitors. Data is labelled *live*, *manual* or *not configured*. Nothing is installed on servers. |
 | **Backup & Recovery** | Inventory JSON download (no passwords) with manifest, format version and SHA-256 checksum. **Encrypted recovery bundle** with passwords (AES-256-GCM, scrypt passphrase, requires re-authentication). Daily automatic snapshots. **Restore** with validation, a preview of new / changed / unchanged records, a pre-import snapshot, and optional secret restore. Nothing is ever executed on real servers. |
 | **Email & Reports** | SMTP settings (Gmail, Microsoft 365, Zoho, SES presets; app password stored encrypted). Schedules: every N days (e.g. **every 15 days at 10:00 IST**), weekly or daily. The report covers inventory, open issues, upcoming rotations and the last backup, with the inventory JSON attached (and optionally the encrypted bundle). Test email, send now, and delivery history. Sent by a background scheduler even when nobody is logged in. |
 | **Dashboard** | Server counts per environment, credentials expiring or expired, passwords older than 90 days, recent version updates, failed logins, password views, and users without 2FA. Each card only appears when the user has permission for it. |
@@ -51,6 +53,9 @@ Browser ──http──▶ :3006 tagid-portal-frontend (React UI, forwards /api
 | Roles: manage | ✓ | | | | | |
 | Audit logs | ✓ | ✓ | | | ✓ | |
 | Settings / Import | ✓ | ✓ | DevOps: import | | | |
+| Monitoring: view (SSL, uptime, metrics) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Monitoring: recheck | ✓ | ✓ | ✓ | | | |
+| Monitoring: integrations & SSL thresholds | ✓ | ✓ | | | | |
 
 Rules that are always enforced:
 

@@ -1,4 +1,5 @@
-"""Background worker (separate container): scheduled email reports, status checks, daily config snapshots.
+"""Background worker (separate container): scheduled email reports, server/domain/SSL checks, daily config
+snapshots and monitoring-history cleanup.
 
 Runs even when nobody has the dashboard open. A PostgreSQL advisory lock guarantees only one
 scheduler acts at a time, so running extra copies never sends duplicate emails.
@@ -17,7 +18,7 @@ LOCK_ID = 7240099
 
 
 def tick() -> None:
-    from . import backup, health, reports
+    from . import backup, health, monitoring, reports
     from .config import get_settings
     from .db import SessionLocal, engine
 
@@ -42,20 +43,30 @@ def tick() -> None:
                     db.commit()
                     log.info("Scheduled report %s: %s", run.status, run.detail)
 
-                # 2. status checks
+                # 2. server reachability on the global interval
                 mon, _ = reports.load(db, reports.MONITOR_KEY, reports.DEFAULT_MONITOR)
                 last = datetime.fromisoformat(mon["last_check_at"]) if mon.get("last_check_at") else None
                 if mon.get("enabled") and (last is None or now - last >= timedelta(minutes=int(mon["interval_minutes"]))):
-                    res = health.run_checks(db)
+                    res = health.run_checks(db, include_domains=False)
                     mon["last_check_at"] = now.isoformat()
                     reports.save(db, reports.MONITOR_KEY, mon)
                     db.commit()
-                    log.info("Status checks done: %s", res)
+                    log.info("Server checks done: %s", res)
+
+                # 2b. domains whose own interval is due (uptime every check, SSL every `check_hours`)
+                if mon.get("enabled"):
+                    due = monitoring.due_domains(db, now)
+                    if due:
+                        res = monitoring.monitor_domains(db, due, now=now)
+                        db.commit()
+                        log.info("Domain checks done: %s", res)
 
                 # 3. daily configuration snapshot
                 local = now.astimezone(ZoneInfo(s.tz or "Asia/Kolkata"))
                 if local.hour >= int(mon.get("snapshot_hour", 2)) and mon.get("last_snapshot_date") != local.date().isoformat():
                     backup.take_snapshot(db, "scheduled", "scheduler")
+                    pruned = monitoring.prune(db, now)
+                    log.info("Old monitoring history removed: %s", pruned)
                     mon["last_snapshot_date"] = local.date().isoformat()
                     reports.save(db, reports.MONITOR_KEY, mon)
                     db.commit()

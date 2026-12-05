@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArchitectureEditor, SERVICE_STYLE } from "../components/Architecture";
 import { PageHead } from "../components/Layout";
+import { ExtLink, grafanaClientUrl, useIntegrationLinks } from "../components/monitoring";
 import { ChipPicker, Empty, EnvBadge, Field, HealthBadge, Modal, RoleChips, SharedBadge, fmtDate, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -72,7 +73,7 @@ export function ClientForm({ initial, onClose, onSaved }: { initial: Client | nu
     environment_id: initial?.environment ? String(initial.environment.id) : "",
     architecture_type: initial?.architecture_type || "three_tier", color: initial?.color || "#6366f1",
     contact: initial?.contact || "", notes: initial?.notes || "", runbook: initial?.runbook || "",
-    backup_policy: initial?.backup_policy || "", recovery_plan: initial?.recovery_plan || "",
+    backup_policy: initial?.backup_policy || "", recovery_plan: initial?.recovery_plan || "", grafana_url: initial?.grafana_url || "",
   });
   const lk = useLookups();
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
@@ -109,6 +110,7 @@ export function ClientForm({ initial, onClose, onSaved }: { initial: Client | nu
         <div className="form-section">Operations</div>
         <Field label="Runbook / maintenance notes" full><textarea rows={4} value={f.runbook} onChange={(e) => set("runbook", e.target.value)} placeholder="Deploy steps, restart order, known issues…" /></Field>
         <Field label="Backup policy" full><textarea value={f.backup_policy} onChange={(e) => set("backup_policy", e.target.value)} placeholder="pg_dump nightly 02:00 → MinIO, 30 days retention…" /></Field>
+        <Field label="Grafana dashboard URL" full><input value={f.grafana_url} onChange={(e) => set("grafana_url", e.target.value)} placeholder="Leave empty to use the Grafana client link template from Settings" /></Field>
         <Field label="Disaster recovery plan" full><textarea rows={4} value={f.recovery_plan} onChange={(e) => set("recovery_plan", e.target.value)} placeholder="1. Provision new DB server… 2. Restore latest dump… 3. Update DNS…" /></Field>
         <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </form>
@@ -124,6 +126,7 @@ export function ClientWorkspace() {
   const { id } = useParams();
   const cid = Number(id);
   const { can } = useAuth();
+  const links = useIntegrationLinks();
   const nav = useNavigate();
   const { toast, confirm } = useUi();
   const [sp, setSp] = useSearchParams();
@@ -149,6 +152,7 @@ export function ClientWorkspace() {
     <>
       <PageHead title={c.name} sub={<span className="row wrap"><span className="badge primary">{ARCH_LABEL[c.architecture_type]}</span>{c.environment && <EnvBadge env={c.environment} />}{c.environments.map((e) => <span key={e} className="badge gray">{e}</span>)}<span>{c.description}</span></span>}>
         <Link to="/clients" className="btn">← Clients</Link>
+        <ExtLink href={grafanaClientUrl(links, c)}>Grafana</ExtLink>
         {can("clients.delete") && <button className="btn danger" onClick={remove}>Delete</button>}
         {can("clients.update") && <button className="btn primary" onClick={() => setEditing(true)}>Edit client</button>}
       </PageHead>

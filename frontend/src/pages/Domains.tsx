@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { PageHead } from "../components/Layout";
+import { SslBadge } from "../components/monitoring";
 import { ClientChip, Empty, EnvBadge, Field, HealthBadge, Modal, fmtDate, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -37,12 +38,12 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
       <div className="filters">
         <input type="search" placeholder="Search domains…" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="spacer" />
-        <button className="btn" onClick={check} disabled={!data?.length}>📡 Check HTTPS now</button>
+        <button className="btn" onClick={check} disabled={!data?.length}>📡 Check SSL & uptime now</button>
         {can("clients.create") && <button className="btn primary" onClick={() => setEditing("new")}>+ Add domain</button>}
       </div>
       <div className="table-wrap">
         <table className="tbl">
-          <thead><tr><th>Domain</th>{!clientId && <th>Client</th>}<th>Record</th><th>Entry server (Nginx)</th><th>Routes to</th><th>Env</th><th>DNS / SSL</th><th>Status</th><th /></tr></thead>
+          <thead><tr><th>Domain</th>{!clientId && <th>Client</th>}<th>Record</th><th>Entry server (Nginx)</th><th>Routes to</th><th>Env</th><th>DNS / SSL</th><th>SSL</th><th>Status</th><th /></tr></thead>
           <tbody>{data?.map((d) => (
             <tr key={d.id}>
               <td><b>🌐 {d.name}</b>{d.purpose && <div className="small muted">{d.purpose}</div>}</td>
@@ -52,6 +53,7 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
               <td className="small">{d.routes.map((r) => <div key={r.id} className="mono">{r.path} → {r.upstream_instance_label || r.upstream_server?.name || "?"}{r.upstream_port ? ` :${r.upstream_port}` : ""}</div>)}{!d.routes.length && <span className="muted">—</span>}</td>
               <td>{d.environment ? <EnvBadge env={d.environment} /> : "—"}</td>
               <td className="small">{d.dns_provider || "—"} / {d.ssl_provider || "—"}{d.ssl_expires_at && <div className="muted">SSL until {fmtDate(d.ssl_expires_at)}</div>}</td>
+              <td><SslBadge status={d.ssl_status} title={d.ssl_issuer} />{!d.monitor_enabled && <div className="small muted">not monitored</div>}</td>
               <td><HealthBadge status={d.health_status} detail={d.health_detail} at={d.health_checked_at} /></td>
               <td className="right nowrap">
                 {can("clients.update") && <button className="icon-btn" title="Nginx routes" onClick={() => setRouting(d)}>🔀</button>}
@@ -79,12 +81,13 @@ function DomainForm({ initial, clientId, onClose, onSaved }: { initial: Domain |
     server_id: String(initial?.server?.id || ""), record_type: initial?.record_type || "A", target: initial?.target || "",
     dns_provider: initial?.dns_provider || "", ssl_provider: initial?.ssl_provider || "", ssl_expires_at: initial?.ssl_expires_at || "",
     purpose: initial?.purpose || "", notes: initial?.notes || "",
+    monitor_enabled: initial ? initial.monitor_enabled : true, check_interval_min: String(initial?.check_interval_min ?? 10),
   });
-  const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const set = (k: keyof typeof f, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const body = { ...f, client_id: f.client_id ? +f.client_id : null, environment_id: f.environment_id ? +f.environment_id : null,
-      server_id: f.server_id ? +f.server_id : null, ssl_expires_at: f.ssl_expires_at || null };
+      server_id: f.server_id ? +f.server_id : null, ssl_expires_at: f.ssl_expires_at || null, check_interval_min: +f.check_interval_min || 10 };
     try {
       if (initial) await api.put(`/domains/${initial.id}`, body);
       else await api.post("/domains", body);
@@ -106,7 +109,9 @@ function DomainForm({ initial, clientId, onClose, onSaved }: { initial: Domain |
         <Field label="Environment"><select value={f.environment_id} onChange={(e) => set("environment_id", e.target.value)}><option value="">auto from server</option>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
         <Field label="DNS provider"><input value={f.dns_provider} onChange={(e) => set("dns_provider", e.target.value)} placeholder="Cloudflare, Route53, GoDaddy…" /></Field>
         <Field label="SSL provider"><input value={f.ssl_provider} onChange={(e) => set("ssl_provider", e.target.value)} placeholder="Let's Encrypt, Cloudflare…" /></Field>
-        <Field label="SSL expires"><input type="date" value={f.ssl_expires_at} onChange={(e) => set("ssl_expires_at", e.target.value)} /></Field>
+        <Field label="SSL expires (until first check)"><input type="date" value={f.ssl_expires_at} onChange={(e) => set("ssl_expires_at", e.target.value)} disabled={!!initial?.ssl_checked_at && !!initial?.ssl_issuer} title="Filled from the real certificate once it has been checked" /></Field>
+        <Field label="Monitoring"><label className="check"><input type="checkbox" checked={f.monitor_enabled} onChange={(e) => set("monitor_enabled", e.target.checked)} /> check SSL &amp; uptime automatically</label></Field>
+        <Field label="Check every (minutes)"><input type="number" min={1} max={1440} value={f.check_interval_min} onChange={(e) => set("check_interval_min", e.target.value)} disabled={!f.monitor_enabled} /></Field>
         <Field label="Purpose" full><input value={f.purpose} onChange={(e) => set("purpose", e.target.value)} placeholder="Customer storefront / admin panel / API" /></Field>
         <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </form>

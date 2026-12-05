@@ -43,7 +43,7 @@ DEFAULT_EMAIL = {
     "last_slot": None,
 }
 DEFAULT_MONITOR = {"enabled": True, "interval_minutes": 10, "snapshot_hour": 2, "last_check_at": None,
-                   "last_snapshot_date": None}
+                   "last_snapshot_date": None, "uptime_history_days": 90}
 
 SECRET_SMTP = "smtp_password"
 SECRET_BUNDLE = "bundle_passphrase"

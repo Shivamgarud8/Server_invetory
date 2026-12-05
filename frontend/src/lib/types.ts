@@ -58,6 +58,9 @@ export interface Server {
   owner: string | null;
   purpose: string | null;
   notes: string | null;
+  prometheus_instance: string | null;
+  cadvisor_instance: string | null;
+  grafana_url: string | null;
   spec: Spec | null;
   networks: Network[];
   tags: Tag[];
@@ -178,6 +181,7 @@ export interface Client {
   runbook: string | null;
   backup_policy: string | null;
   recovery_plan: string | null;
+  grafana_url: string | null;
   created_at: string;
   updated_at: string;
   server_count: number;
@@ -207,7 +211,98 @@ export interface Domain {
   health_status: Health;
   health_detail: string | null;
   health_checked_at: string | null;
+  monitor_enabled: boolean;
+  check_interval_min: number;
+  next_check_at: string | null;
+  ssl_status: SslStatus;
+  ssl_issuer: string | null;
+  ssl_checked_at: string | null;
+  https_ok: boolean | null;
   routes: Route[];
+}
+
+// ---------------------------------------------------------------- monitoring (Phase 4)
+
+export type SslStatus = "valid" | "expiring" | "expired" | "invalid" | "unknown";
+export type MetricRange = "1h" | "6h" | "24h" | "7d" | "30d";
+type Brief = { id: number; name: string; color?: string } | null;
+
+export interface MonitoredDomain {
+  id: number;
+  name: string;
+  client: Brief;
+  server: Brief;
+  environment: Brief;
+  monitor_enabled: boolean;
+  check_interval_min: number;
+  next_check_at: string | null;
+  health_status: Health;
+  health_detail: string | null;
+  checked_at: string | null;
+  dns_ok: boolean | null;
+  resolved_ip: string | null;
+  http_status: number | null;
+  latency_ms: number | null;
+  last_ok_at: string | null;
+  last_fail_at: string | null;
+  down_since: string | null;
+  uptime: { "24h": number | null; "7d": number | null; "30d": number | null };
+  avg_latency_24h: number | null;
+  ssl_status: SslStatus;
+  ssl_source: "checked" | "manual" | "none";
+  ssl_issuer: string | null;
+  ssl_subject: string | null;
+  ssl_valid_from: string | null;
+  ssl_expires_at: string | null;
+  ssl_days_left: number | null;
+  ssl_threshold: number | null;
+  ssl_checked_at: string | null;
+  ssl_next_check_at: string | null;
+  ssl_error: string | null;
+  https_ok: boolean | null;
+}
+
+export interface SslCheckRow {
+  checked_at: string; status: SslStatus; issuer: string | null; subject: string | null; valid_from: string | null;
+  valid_to: string | null; days_left: number | null; trusted: boolean | null; error: string | null; triggered_by: string;
+}
+
+export interface UptimeHistory {
+  range: MetricRange; bucket_seconds: number; uptime_pct: number | null; avg_latency_ms: number | null; checks: number;
+  status_codes: Record<string, number>;
+  points: { t: string; checks: number; up: number; latency_ms: number | null }[];
+}
+
+export interface DowntimeEvent {
+  id: number; domain: Brief; client: Brief; started_at: string; ended_at: string | null; cause: string | null; duration_s: number;
+}
+
+export type LiveState = "live" | "no_data" | "no_instance" | "not_configured" | "error";
+export interface LiveMetrics {
+  up?: number | null; cpu_pct?: number | null; ram_pct?: number | null; disk_pct?: number | null; net_in_bps?: number | null;
+  net_out_bps?: number | null; load1?: number | null; uptime_s?: number | null; containers?: number | null;
+}
+export interface ServerMetricsRow {
+  id: number; name: string; environment: Brief; clients: Brief[]; roles: string[]; health_status: Health;
+  health_detail: string | null; health_checked_at: string | null; prometheus_instance: string | null;
+  cadvisor_instance: string | null; grafana_url: string | null; live_state: LiveState; live: LiveMetrics | null;
+  manual: { cpu_cores: number | null; ram_gb: number | null; disk_gb: number | null; disk_usage_pct: number | null } | null;
+}
+export interface ServerMetricHistory {
+  state: LiveState; error?: string; range?: MetricRange; step?: number;
+  series: Partial<Record<keyof LiveMetrics, [number, number | null][]>>;
+  containers: { name: string; cpu_pct?: number | null; mem_bytes?: number | null; last_seen_s?: number | null }[];
+}
+
+export interface KumaMonitor {
+  name: string | null; type: string | null; url: string | null; hostname: string | null; host: string | null;
+  status: "up" | "down" | "pending" | "maintenance" | "unknown" | null; response_time_ms: number | null; domain_id: number | null;
+}
+
+export interface IntegrationLinks {
+  grafana: { enabled: boolean; url: string; server_link_template: string; client_link_template: string };
+  uptime_kuma: { enabled: boolean; url: string };
+  prometheus: { enabled: boolean };
 }
 
 export interface Route {

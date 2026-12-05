@@ -134,6 +134,7 @@ class MonitorIn(BaseModel):
     enabled: bool = True
     interval_minutes: int = Field(default=10, ge=1, le=1440)
     snapshot_hour: int = Field(default=2, ge=0, le=23)
+    uptime_history_days: int = Field(default=90, ge=7, le=730)
 
 
 @router.get("/monitoring/settings")
@@ -161,7 +162,7 @@ class CheckIn(BaseModel):
 @router.post("/monitoring/check")
 def check_now(body: CheckIn, request: Request, db: Session = Depends(get_db),
               p: Principal = Depends(require("servers.view"))):
-    res = health.run_checks(db, body.server_ids, body.domain_ids)
+    res = health.run_checks(db, body.server_ids, body.domain_ids, triggered_by=p.user.username)
     audit(db, request, "STATUS_CHECK_RUN", p.user, details=res)
     db.commit()
     return res
