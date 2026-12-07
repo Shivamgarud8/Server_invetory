@@ -38,7 +38,7 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
       <div className="filters">
         <input type="search" placeholder="Search domains…" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="spacer" />
-        <button className="btn" onClick={check} disabled={!data?.length}>📡 Check SSL & uptime now</button>
+        {can("monitoring.check") && <button className="btn" onClick={check} disabled={!data?.length}>📡 Check SSL & uptime now</button>}
         {can("clients.create") && <button className="btn primary" onClick={() => setEditing("new")}>+ Add domain</button>}
       </div>
       <div className="table-wrap">

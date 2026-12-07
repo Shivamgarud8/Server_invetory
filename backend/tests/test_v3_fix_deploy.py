@@ -419,3 +419,12 @@ def test_perm1_check_now_needs_monitoring_check_for_domains(admin, world, domain
     with SessionLocal() as db:
         who = db.execute(text("SELECT triggered_by FROM ssl_checks ORDER BY id DESC LIMIT 1")).scalar()
     assert who == "admin"
+
+
+def test_update_version_without_link_clears_old_link(admin, world):
+    """'Update version' with no GitHub link must not show the previous release's link against the new version."""
+    d = instance(admin, world, "nolink", github_url="https://github.com/acme/api/releases/tag/1.0")
+    out = admin.post(f"/api/deployments/{d['id']}/version", json={"new_version": "1.1"}).json()
+    assert out["current_version"] == "1.1" and out["github_url"] is None
+    hist = admin.get(f"/api/version-history?deployment_id={d['id']}").json()[0]
+    assert hist["new_version"] == "1.1" and hist["github_url"] is None

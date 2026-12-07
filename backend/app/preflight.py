@@ -58,7 +58,9 @@ def main() -> None:
 
     try:
         with create_engine(url, pool_pre_ping=False).connect() as c:
-            c.execute(text("SELECT 1"))
+            ver = c.execute(text("SHOW server_version_num")).scalar()
+        if ver and int(ver) < 150000:
+            fail(f"PostgreSQL {int(ver) // 10000} is too old — TagID CloudOps 3.x needs PostgreSQL 15 or newer")
     except OperationalError as e:
         msg = str(e.orig).strip().splitlines()[0] if e.orig else str(e)
         if "password authentication failed" in msg:

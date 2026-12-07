@@ -271,7 +271,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
           <input value={f.github_release_url} onChange={(e) => set("github_release_url", e.target.value)} placeholder="https://github.com/<org>/<repo>/releases/tag/v1.2.3" />
         </Field>
         <Field label="New version" required><input className="mono" value={f.requested_version} onChange={(e) => set("requested_version", e.target.value)} placeholder="e.g. 4.27.0" /></Field>
-        <Field label="Docker image tag (optional)"><input className="mono" value={f.image_tag} onChange={(e) => set("image_tag", e.target.value)} /></Field>
+        <Field label="Image tag (optional — replaces only the tag of each target's image)"><input className="mono" value={f.image_tag} onChange={(e) => set("image_tag", e.target.value)} /></Field>
         <Field label="Notes for the reviewer" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="What changes, any downtime, when to deploy…" /></Field>
       </div>
     </Modal>
@@ -375,11 +375,11 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
           </div>
         ))}
       </div>
-      <div style={{ marginTop: 12 }}>
+      {(can("comment") || can("review") || can("result")) && <div style={{ marginTop: 12 }}>
         <textarea value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Write a comment… (also used as the note when you approve, send back or mark the result)" />
         <div className="row" style={{ marginTop: 6 }}><span className="spacer" />
-          <button className="btn sm" disabled={busy || !comment.trim()} onClick={send}>Add comment</button></div>
-      </div>
+          {can("comment") && <button className="btn sm" disabled={busy || !comment.trim()} onClick={send}>Add comment</button>}</div>
+      </div>}
     </Modal>
   );
 }

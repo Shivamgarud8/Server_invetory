@@ -294,7 +294,7 @@ def update_version(dep_id: int, body: VersionUpdateIn, request: Request, db: Ses
     if body.notes:
         d.notes = body.notes
     old = apply_version(db, d, new, p.user.username, user_id=p.user.id, notes=body.notes, image=body.image,
-                        github_url=body.github_url, deployed_at=body.deployed_at)
+                        github_url=body.github_url or "", deployed_at=body.deployed_at)  # no link = clear the old one
     audit(db, request, "VERSION_UPDATED", p.user, entity_type="deployment", entity_id=d.id, entity_label=_label(d),
           details={"from": old, "to": new})
     db.commit()
@@ -315,7 +315,8 @@ def rollback_version(dep_id: int, request: Request, db: Session = Depends(get_db
     d.github_url = last.github_url if last else None
     if last and last.image:
         d.image = last.image
-    return update_version(dep_id, VersionUpdateIn(new_version=d.previous_version, notes="Rollback"), request, db, p)
+    return update_version(dep_id, VersionUpdateIn(new_version=d.previous_version, notes="Rollback",
+                                                  github_url=d.github_url), request, db, p)
 
 
 @router.delete("/deployments/{dep_id}", status_code=204)
