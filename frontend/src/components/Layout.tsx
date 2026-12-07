@@ -5,7 +5,11 @@ import { Footer, ThemeSwitcher, useTheme } from "../lib/theme";
 import { GeneratorModal } from "./PasswordGenerator";
 import { EnvBadge } from "./ui";
 
-interface Item { to: string; label: string; icon: string; perm?: string | string[] }
+/** The complete Architecture diagram needs both (GET /api/architecture/full) */
+export const ARCHITECTURE_PERMS = ["clients.view", "servers.view"];
+
+/** perm: one permission, or a list where any one is enough; all: a list where every one is needed */
+interface Item { to: string; label: string; icon: string; perm?: string | string[]; all?: string[] }
 
 const SECTIONS: { title: string; items: Item[] }[] = [
   {
@@ -13,7 +17,7 @@ const SECTIONS: { title: string; items: Item[] }[] = [
     items: [
       { to: "/", label: "Dashboard", icon: "◧", perm: "dashboard.view" },
       { to: "/clients", label: "Clients", icon: "🏢", perm: "clients.view" },
-      { to: "/architecture", label: "Architecture", icon: "🗺", perm: "clients.view" },
+      { to: "/architecture", label: "Architecture", icon: "🗺", all: ARCHITECTURE_PERMS },
     ],
   },
   {
@@ -87,7 +91,8 @@ export function Layout() {
         </div>
         <nav className="nav">
           {SECTIONS.map((s) => {
-            const items = s.items.filter((i) => !i.perm || (Array.isArray(i.perm) ? i.perm.some(can) : can(i.perm)));
+            const items = s.items.filter((i) => (!i.perm || (Array.isArray(i.perm) ? i.perm.some(can) : can(i.perm)))
+              && (!i.all || i.all.every(can)));
             if (!items.length) return null;
             return (
               <div key={s.title}>

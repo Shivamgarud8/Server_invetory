@@ -59,7 +59,7 @@ export function Dashboard() {
         <Stat label="Servers" value={c.servers} to="/servers"
           sub={d.health ? `${d.health.healthy || 0} healthy · ${(d.health.critical || 0) + (d.health.offline || 0)} offline · ${d.health.unknown || 0} unknown` : undefined} />
         <Stat label="Credentials" value={c.credentials} to="/credentials" />
-        <Stat label="Applications" value={c.applications} sub={c.versions !== undefined ? `${c.deployments} deployments · ${c.versions} versions` : undefined} to="/versions" />
+        <Stat label="Applications" value={c.applications} sub={c.versions !== undefined ? `${c.deployments} installed · ${c.versions} versions` : undefined} to="/versions" />
         <Stat label="Active users" value={c.users} sub={c.users_without_mfa ? `${c.users_without_mfa} without 2FA` : undefined} to="/users" />
         <Stat label="Expiring ≤ 30 days" value={c.credentials_expiring} tone="warn" to="/credentials?expiring=1" />
         <Stat label="Expired credentials" value={c.credentials_expired} tone="danger" to="/credentials?expiring=1" />
