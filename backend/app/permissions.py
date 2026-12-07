@@ -1,9 +1,13 @@
 """Permission catalog, built-in roles and idempotent seed data."""
 
+import logging
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import CredentialType, Environment, Permission, Role, Tag
+
+log = logging.getLogger("tagid")
 
 # module -> [(action, description)]
 CATALOG: dict[str, list[tuple[str, str]]] = {
@@ -144,11 +148,23 @@ def seed(db: Session) -> None:
                 perms[code].description = desc
     db.flush()
 
-    for name, (desc, codes) in BUILTIN_ROLES.items():
+    for key, (desc, codes) in BUILTIN_ROLES.items():
+        name = key
         role = db.scalar(select(Role).where(Role.name == name))
+        if role is not None and not role.is_system:
+            # A custom role already has this name (e.g. "Manager" made before 3.0.0). It keeps exactly what it
+            # has; the built-in role is added under another name. Custom roles never get permissions from here.
+            custom, name = role.name, f"{key} (built-in)"
+            role = db.scalar(select(Role).where(Role.name == name))
+            if role is None:
+                log.warning("A custom role is already called '%s'. It keeps its own permissions; the built-in "
+                            "role is added as '%s'.", custom, name)
+            elif not role.is_system:
+                log.warning("Custom roles '%s' and '%s' exist: built-in role '%s' not added.", custom, name, key)
+                continue
         if role is None:
             db.add(Role(name=name, description=desc, is_system=True, permissions=[perms[c] for c in codes]))
-        elif name == SUPER_ADMIN:
+        elif key == SUPER_ADMIN:
             role.permissions = [perms[c] for c in ALL_CODES]  # always complete
         elif not first_run and new_codes:
             # Permissions introduced by an upgrade go to the built-in roles that include them by default;

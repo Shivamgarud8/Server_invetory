@@ -4,22 +4,36 @@ databases and their connections, Nginx domain routes, SIMULATION environment.
 Revision ID: 0003
 Revises: 0002
 
-Data moves (all reversed by downgrade):
+Data moves (reversed by downgrade):
 - servers.role      -> server_roles (one row). The old value 'combined' has no single equivalent: those
                        servers get no role and show "pick a role" in the UI. Downgrade writes 'combined' back
                        for servers with zero or several roles.
 - servers.client_id -> client_servers (one row). Downgrade restores the first linked client (lowest id).
 - application_versions.client_id is backfilled from the old servers.client_id.
-- server_networks.ip_type 'network' / 'management' -> 'additional' with label = old type (when no label).
-  Downgrade maps 'additional' back to 'management' when that is the label, otherwise 'network'.
+- server_networks.ip_type 'network' / 'management' -> 'additional'. The old type is kept at the start of the
+  label: "management" for an IP without a label, "management: iLO" for one labelled "iLO" (cut to the
+  64-character limit). Downgrade reads the type back from there and restores the original label.
+
+Downgrade keeps application_versions.client_id (2.1.0 ignores the column) so every instance keeps its client and
+upgrade() can run again later; that upgrade keeps those clients as they are (instances added while 2.1.0 ran get
+none). Its foreign key and index are dropped, so a pre-upgrade dump can still be restored
+over the database. 2.1.0's unique key (application, component, server, environment) comes back only when the data
+fits it; when several clients run the same component on one server, uq_application_instance stays instead.
+Lost on downgrade: second and later roles of a server, client links beyond the first client of a shared server,
+which IP is primary, container names and domains of instances, databases and Nginx routes.
 """
-from alembic import op
+import logging
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0003"
 down_revision = "0002"
 branch_labels = None
 depends_on = None
+
+log = logging.getLogger("alembic.runtime.migration")
+OLD_INSTANCE_KEY = "application_versions_application_id_component_server_id_env_key"  # 2.1.0's unique key
 
 ROLE_TYPES = [
     ("proxy", "Nginx / Reverse Proxy", 10), ("web", "Web Server", 20), ("frontend", "Frontend / UI", 30),
@@ -66,7 +80,18 @@ def upgrade() -> None:
     op.execute("INSERT INTO client_servers (client_id, server_id) SELECT client_id, id FROM servers WHERE client_id IS NOT NULL")
 
     # application instances: client, container, domain
-    op.add_column("application_versions", sa.Column("client_id", sa.Integer(), nullable=True))
+    downgraded_before = any(c["name"] == "client_id" for c in sa.inspect(op.get_bind()).get_columns("application_versions"))
+    if downgraded_before:
+        # downgrade() kept each instance's client: keep it exactly (rows added while 2.1.0 ran have none; nothing
+        # is guessed). Only ids of clients deleted in the meantime are cleared.
+        op.execute("UPDATE application_versions SET client_id = NULL "
+                   "WHERE client_id IS NOT NULL AND client_id NOT IN (SELECT id FROM clients)")
+    else:
+        op.add_column("application_versions", sa.Column("client_id", sa.Integer(), nullable=True))
+        op.execute("""
+            UPDATE application_versions av SET client_id = s.client_id
+            FROM servers s WHERE av.server_id = s.id AND s.client_id IS NOT NULL
+        """)
     op.add_column("application_versions", sa.Column("container_name", sa.String(128), nullable=True))
     op.add_column("application_versions", sa.Column("domain_id", sa.Integer(), nullable=True))
     op.create_foreign_key("fk_application_versions_client_id", "application_versions", "clients", ["client_id"], ["id"],
@@ -75,12 +100,9 @@ def upgrade() -> None:
                           ondelete="SET NULL")
     op.create_index("ix_application_versions_client_id", "application_versions", ["client_id"])
     op.create_index("ix_application_versions_domain_id", "application_versions", ["domain_id"])
-    op.execute("""
-        UPDATE application_versions av SET client_id = s.client_id
-        FROM servers s WHERE av.server_id = s.id AND s.client_id IS NOT NULL
-    """)
-    op.drop_constraint("application_versions_application_id_component_server_id_env_key", "application_versions",
-                       type_="unique")
+    # after a downgrade either key may be there (see downgrade())
+    op.execute(f"ALTER TABLE application_versions DROP CONSTRAINT IF EXISTS {OLD_INSTANCE_KEY}")
+    op.execute("ALTER TABLE application_versions DROP CONSTRAINT IF EXISTS uq_application_instance")
     op.create_unique_constraint("uq_application_instance", "application_versions",
                                 ["application_id", "component", "server_id", "environment_id", "client_id"])
 
@@ -90,9 +112,12 @@ def upgrade() -> None:
     op.drop_column("servers", "client_id")
     op.drop_column("servers", "role")
 
-    # IPs: spec types + primary flag
-    op.execute("UPDATE server_networks SET label = COALESCE(label, ip_type), ip_type = 'additional' "
-               "WHERE ip_type IN ('network', 'management')")
+    # IPs: spec types + primary flag. The old type stays readable in the label so downgrade can restore it.
+    op.execute("""
+        UPDATE server_networks SET ip_type = 'additional',
+            label = CASE WHEN NULLIF(btrim(label), '') IS NULL THEN ip_type ELSE left(ip_type || ': ' || label, 64) END
+        WHERE ip_type IN ('network', 'management')
+    """)
     op.add_column("server_networks", sa.Column("is_primary", sa.Boolean(), nullable=False, server_default=sa.false()))
     op.execute("""
         UPDATE server_networks n SET is_primary = true FROM (
@@ -177,8 +202,15 @@ def downgrade() -> None:
 
     op.drop_index("uq_server_networks_primary", table_name="server_networks")
     op.drop_column("server_networks", "is_primary")
-    op.execute("UPDATE server_networks SET ip_type = CASE WHEN label = 'management' THEN 'management' ELSE 'network' END "
-               "WHERE ip_type = 'additional'")
+    op.execute("""
+        UPDATE server_networks SET
+            ip_type = CASE WHEN label = 'management' OR label LIKE 'management: %' THEN 'management' ELSE 'network' END,
+            label = CASE WHEN label IN ('network', 'management') THEN NULL
+                         WHEN label LIKE 'network: %' THEN substr(label, 10)
+                         WHEN label LIKE 'management: %' THEN substr(label, 13)
+                         ELSE label END
+        WHERE ip_type = 'additional'
+    """)
 
     op.add_column("servers", sa.Column("role", sa.String(32), nullable=False, server_default=sa.text("'combined'")))
     op.add_column("servers", sa.Column("client_id", sa.Integer(), nullable=True))
@@ -198,27 +230,27 @@ def downgrade() -> None:
         ) cs WHERE s.id = cs.server_id
     """)
 
-    # The old unique key cannot hold several clients' instances of the same component on one server;
-    # it is recreated only when the data still fits it.
-    op.drop_constraint("uq_application_instance", "application_versions", type_="unique")
-    op.execute("""
-        DO $$ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM application_versions
-                         GROUP BY application_id, component, server_id, environment_id HAVING count(*) > 1) THEN
-            ALTER TABLE application_versions ADD CONSTRAINT application_versions_application_id_component_server_id_env_key
-              UNIQUE (application_id, component, server_id, environment_id);
-          ELSE
-            RAISE NOTICE 'Old unique key on application_versions not restored: several clients share a component';
-          END IF;
-        END $$;
-    """)
+    # Instances keep client_id (2.1.0 ignores it) so the next upgrade gives each one its own client back.
+    # Its foreign key goes: a pre-upgrade dump restored with --clean must be able to drop the clients table.
     op.drop_index("ix_application_versions_domain_id", table_name="application_versions")
     op.drop_index("ix_application_versions_client_id", table_name="application_versions")
     op.drop_constraint("fk_application_versions_domain_id", "application_versions", type_="foreignkey")
     op.drop_constraint("fk_application_versions_client_id", "application_versions", type_="foreignkey")
     op.drop_column("application_versions", "domain_id")
     op.drop_column("application_versions", "container_name")
-    op.drop_column("application_versions", "client_id")
+    # 2.1.0's unique key cannot hold several clients' instances of the same component on one server
+    shared = op.get_bind().scalar(sa.text("""
+        SELECT count(*) FROM (SELECT 1 FROM application_versions WHERE server_id IS NOT NULL
+                              GROUP BY application_id, component, server_id, environment_id HAVING count(*) > 1) d
+    """))
+    if shared:
+        log.warning("%s component(s) run for several clients on one server: the 2.1.0 unique key on "
+                    "application_versions is not restored (uq_application_instance stays; 2.1.0 lists those "
+                    "instances side by side)", shared)
+    else:
+        op.drop_constraint("uq_application_instance", "application_versions", type_="unique")
+        op.create_unique_constraint(OLD_INSTANCE_KEY, "application_versions",
+                                    ["application_id", "component", "server_id", "environment_id"])
 
     op.drop_index("ix_client_servers_server_id", table_name="client_servers")
     op.drop_table("client_servers")

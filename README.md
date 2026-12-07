@@ -22,7 +22,7 @@ Browser ──http──▶ :3006 tagid-portal-frontend (React UI, forwards /api
 | **Dashboard** | Server counts per environment, credentials expiring or expired, passwords older than 90 days, recent version updates, failed logins, password views, and users without 2FA. Each card only appears when the user has permission for it. |
 | **Password Management** | Credentials linked to servers. Passwords are encrypted and never included in list or detail responses. **Show** and **Copy** each make a separate, audited request. Revealed passwords hide again after 20 s, and the clipboard is cleared after 30 s. The detail view builds a ready-to-copy `ssh` command. CSV export never contains passwords. |
 | **Password rotation & history** | Click the 🔑 on any credential to generate a password (keyword suggestions such as `tagid cloud` always include at least 12 random characters) and assign it with a reason. The previous password moves to an **encrypted 5-version history**: a timeline shows when, by whom and why each change happened, and revealing an old version needs re-authentication. Each credential is either *static* or *periodic* (with an interval and next-rotation date), and overdue or upcoming rotations show on the dashboard and in reports. A change is marked **awaiting verification** until someone confirms it was also changed on the real system (✅). |
-| **Server Inventory** | Servers with multiple IPs (private, public, network, management), CPU, RAM and disk (with a usage bar), OS and kernel, Docker and Compose versions, tags, owner and purpose. Each server has a detail page showing its credentials, its deployed apps and its change history. **Paste server facts**: you run a read-only one-liner on the server and paste its output to fill in the form. |
+| **Server Inventory** | Servers with multiple IPs (private, public, VPN / NetBird, additional; one marked primary), CPU, RAM and disk (with a usage bar), OS and kernel, Docker and Compose versions, tags, owner and purpose. Each server has a detail page showing its credentials, its deployed apps and its change history. **Paste server facts**: you run a read-only one-liner on the server and paste its output to fill in the form. |
 | **Version Management** | Records what version runs on which server and in which environment. Includes one-click **Update version**, **Rollback** to the previous version, the full version history, and an **environment comparison matrix** that highlights drift (for example PROD running an older version than STAGING). |
 | **Release groups** | Name a set of clients and/or servers that should always run the same version (for example all retail clients). Each group shows one table: members × application parts. **Green** = everyone on the same version, **yellow ▲** = this one differs from the others. Groups are never compared with each other. |
 | **Deployments** | Simple request → review → record flow. Anyone with *request* asks for a new version (pick a deployment group, a client or a server; the portal shows exactly which targets it will touch). A reviewer **approves**, **rejects** or **sends it back** with a comment. Once it is deployed (outside the portal: CI, Portainer, by hand), someone marks it **deployed** — every target's version and the version history update automatically — or **failed** (nothing changes). Every step is in the request's activity list and in the audit log. The portal never runs a deployment itself. |
@@ -40,6 +40,8 @@ Browser ──http──▶ :3006 tagid-portal-frontend (React UI, forwards /api
 "View Password" is a **separate permission** from "View". A user can browse credentials without ever being able to reveal one.
 
 **Manager** (new in 3.0.0) is read-only on the inventory and reviews and approves deployment requests.
+If a custom role called *Manager* already existed before the upgrade, it is left unchanged and the built-in role is
+added as **Manager (built-in)**.
 
 | Permission | Super Admin | Admin | DevOps | Developer | Auditor | Manager | Viewer |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -87,6 +89,8 @@ docker compose up -d --build             # starts server-db (:5269), API (:8090)
                                          # open http://<server-ip>:3006 and log in as admin with the printed password
 ```
 
+The bundled `server-db` is PostgreSQL 18. An existing PostgreSQL must be **15 or newer**.
+
 Everything that differs between servers lives in `.env`: this server's label, URL, bind IP and ports, plus the DB host, port, name, user, password and superuser password. Moving from one server to another is a matter of copying `.env`, editing a few lines, and restoring a backup (`scripts/backup.sh` / `scripts/restore.sh`).
 
 ### Credential storage (`VAULT_PROVIDER`)
@@ -132,7 +136,7 @@ Environment names are mapped automatically: `Production`/`PRD` become PROD, `Sta
 
 ```bash
 ./scripts/backup.sh                                       # pg_dump (custom format) to ./backups, 30-day retention
-docker compose pull && docker compose up -d --build      # upgrade (migrations run automatically)
+git pull && docker compose up -d --build                 # upgrade (migrations run automatically; see INSTALL.md 9b)
 docker compose exec tagid-portal-backend alembic current # migration state
 ```
 
@@ -143,7 +147,8 @@ docker compose exec tagid-portal-backend alembic current # migration state
 cd backend && python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt pytest
 export DB_HOST=127.0.0.1 DB_PORT=55432 DB_USER=postgres DB_PASSWORD=pw DB_NAME=tagid_dev APP_SECRET_KEY=$(openssl rand -hex 32) \
        VAULT_PROVIDER=local CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -base64 32) APP_ENV=development COOKIE_SECURE=false
-alembic upgrade head && pytest -q          # end-to-end tests: RBAC, env scoping, encryption, audit, lockout, 2FA, import
+alembic upgrade head && pytest -q          # end-to-end tests: RBAC, env scoping, encryption, audit, lockout, 2FA, import,
+                                           # and a 2.1.0 → 3.0.0 → 2.1.0 → 3.0.0 migration round trip (own scratch DB)
 uvicorn app.main:app --port 8080 --reload  # API docs at /api/docs in development
 
 # Frontend
@@ -152,9 +157,9 @@ cd frontend && npm install && npm run dev  # http://localhost:5173, proxies /api
 
 Schema changes: edit `app/models.py`, then run `alembic revision --autogenerate -m "..."` and review the generated file.
 
-## Roadmap (the design leaves room for these)
+## Roadmap (not in 3.0.0 yet)
 
-**Phase 3:** automatic server and Docker version discovery (a push agent that reuses the server-facts collector), Prometheus/Grafana/Uptime Kuma links per server, password-expiry and stale-password alerts by email or Telegram, API tokens for CI to record deployments automatically (`POST /api/deployments/{id}/version`), SSO (OIDC), secret rotation workflows, and backup verification.
+Automatic server and Docker version discovery (a push agent that reuses the server-facts collector), password-expiry and stale-password alerts by email or Telegram, API tokens for CI to record deployments automatically (`POST /api/deployments/{id}/version`), SSO (OIDC), secret rotation workflows, and backup verification. The open phases are listed in [docs/PLAN.md](docs/PLAN.md).
 
 ---
 
