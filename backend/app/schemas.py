@@ -1,7 +1,8 @@
 import ipaddress
 from datetime import date, datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 
 class ORM(BaseModel):
@@ -564,13 +565,16 @@ class ApplicationOut(ORM):
 # the Docker image version is the instance's `image` tag.
 SERVICE_TYPES = r"^(ui|api|worker|client_app|migration|database|cache|queue|storage|proxy|monitoring|other)$"
 
+# A version as typed: surrounding spaces removed, then it must not be empty (a version of only spaces is refused)
+Version = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+
 
 class DeploymentIn(BaseModel):
     application_id: int
     component: str = Field(min_length=1, max_length=128)
     server_id: int | None = None
     environment_id: int
-    current_version: str = Field(default="-", min_length=1, max_length=64)
+    current_version: Version = "-"
     image: str | None = None
     service_type: str = Field(default="other", pattern=SERVICE_TYPES)
     port: int | None = Field(default=None, ge=1, le=65535)
@@ -588,7 +592,7 @@ class DeploymentIn(BaseModel):
 
 
 class VersionUpdateIn(BaseModel):
-    new_version: str = Field(min_length=1, max_length=64)
+    new_version: Version
     deployed_at: datetime | None = None
     image: str | None = None
     github_url: str | None = Field(default=None, max_length=512)
@@ -892,18 +896,13 @@ class DeployRequestIn(BaseModel):
     release_group_id: int | None = None
     deployment_group_id: int | None = None
     target_ids: list[int] = []  # instances; empty = resolve from group / client / server
-    requested_version: str = Field(min_length=1, max_length=64)
+    requested_version: Version
     github_release_url: str | None = Field(default=None, max_length=512)
     image_tag: str | None = Field(default=None, max_length=255)
     notes: str | None = None
 
     _b = field_validator("component", "image_tag", "notes", mode="before")(_blank_to_none)
     _u = field_validator("github_release_url", mode="before")(_http_url)
-
-    @field_validator("requested_version")
-    @classmethod
-    def _v(cls, v: str) -> str:
-        return v.strip()
 
 
 class ReviewIn(BaseModel):

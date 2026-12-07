@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta, timezone
 import httpx
 from cryptography import x509
 from cryptography.x509.oid import NameOID
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from . import reports
@@ -120,6 +120,8 @@ def check_ssl(host: str, thresholds: list[int], now: datetime | None = None, por
         return {"status": "unknown", "https_ok": False, "error": f"TLS handshake failed: {e.reason or e}"[:255]}
     except (OSError, ValueError) as e:
         return {"status": "unknown", "https_ok": False, "error": (str(e) or type(e).__name__)[:255]}
+    except Exception as e:  # noqa: BLE001 — one bad name must never stop the other domains' checks
+        return {"status": "unknown", "https_ok": False, "error": f"Check failed: {type(e).__name__}"}
     status, days_left = classify(c["valid_to"], c["trusted"], thresholds, now)
     error = None
     if status == "invalid":
@@ -150,8 +152,12 @@ def _uptime_once(host: str) -> dict:
         if isinstance(e.__cause__, ssl.SSLError) or "SSL" in msg or "certificate" in msg:
             return {**res, "status": UPTIME_DOWN, "error": "TLS / certificate problem"}
         return {**res, "status": UPTIME_DOWN, "error": "Connection failed"}
+    except httpx.InvalidURL:  # e.g. an IPv6 address as the name: it resolves, but is not a valid URL host
+        return {**res, "status": UPTIME_DOWN, "error": "Invalid host name"}
     except httpx.HTTPError as e:
         return {**res, "status": UPTIME_DOWN, "error": type(e).__name__}
+    except Exception as e:  # noqa: BLE001 — one bad name must never stop the other domains' checks
+        return {**res, "status": UPTIME_DOWN, "error": f"Check failed: {type(e).__name__}"}
     latency = int((time.perf_counter() - t0) * 1000)
     res.update(http_status=r.status_code, latency_ms=latency)
     if r.status_code >= 500:
@@ -199,7 +205,7 @@ def _apply_uptime(db: Session, d: Domain, r: dict, now: datetime) -> None:
                                                        DowntimeEvent.ended_at.is_(None)))
     if up and open_event:
         open_event.ended_at = now
-    elif not up and not open_event:
+    elif not up and not open_event and d.monitor_enabled:  # not monitored → nothing would ever close it
         db.add(DowntimeEvent(domain_id=d.id, started_at=now, cause=(r.get("error") or "Down")[:255]))
 
 
@@ -230,6 +236,15 @@ def due_domains(db: Session, now: datetime) -> list[Domain]:
     return list(db.scalars(select(Domain).where(
         Domain.monitor_enabled.is_(True),
         (Domain.next_check_at.is_(None)) | (Domain.next_check_at <= now))).unique())
+
+
+def close_unmonitored_downtime(db: Session, now: datetime) -> int:
+    """Close the open downtime of domains whose monitoring was turned off: they are no longer checked, so no good
+    check would ever close it."""
+    return db.execute(update(DowntimeEvent).where(
+        DowntimeEvent.ended_at.is_(None),
+        DowntimeEvent.domain_id.in_(select(Domain.id).where(Domain.monitor_enabled.is_(False)))).values(ended_at=now)
+    ).rowcount
 
 
 def prune(db: Session, now: datetime) -> dict:
@@ -266,12 +281,13 @@ def uptime_stats(db: Session, domain_ids: list[int], since: datetime) -> dict[in
 
 def ssl_view(d: Domain, cfg: dict, today: date | None = None) -> dict:
     """SSL fields as shown to users. Days left and status are recomputed against today and the current thresholds,
-    so a certificate checked as valid turns "expiring" once it crosses a threshold. source: checked | manual | none."""
+    so a certificate checked as valid turns "expiring" once it crosses a threshold. A failed last check (unknown) or an
+    untrusted certificate (invalid) stays as checked. source: checked | manual | none."""
     thresholds = [int(t) for t in cfg["thresholds"]]
     left = days_left(d, today)
     source = "checked" if d.ssl_checked_at and d.ssl_issuer else ("manual" if d.ssl_expires_at else "none")
     status = d.ssl_status
-    if source == "checked" and left is not None and status != "invalid":
+    if source == "checked" and left is not None and status in ("valid", "expiring", "expired"):
         status = "expired" if left < 0 else ("expiring" if thresholds and left <= max(thresholds) else "valid")
     next_at = (d.ssl_checked_at + timedelta(hours=int(cfg["check_hours"]))) if d.ssl_checked_at else None
     return {"ssl_status": status, "ssl_source": source, "ssl_days_left": left,

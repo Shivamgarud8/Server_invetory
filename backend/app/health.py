@@ -47,7 +47,8 @@ def check_tcp(host: str | None, port: int) -> tuple[str, str]:
 
 def run_checks(db: Session, server_ids: list[int] | None = None, domain_ids: list[int] | None = None,
                triggered_by: str = "scheduler", include_domains: bool = True) -> dict:
-    """Server reachability (TCP to the SSH port) and, unless excluded, a full domain check (uptime + SSL)."""
+    """Server reachability (TCP to the SSH port) and, unless excluded, a full domain check (uptime + SSL).
+    No domain_ids = every domain whose monitoring is on."""
     servers = list(db.scalars(select(Server)).unique())
     if server_ids is not None:
         servers = [s for s in servers if s.id in server_ids]
@@ -58,8 +59,8 @@ def run_checks(db: Session, server_ids: list[int] | None = None, domain_ids: lis
         s.health_status, s.health_detail, s.health_checked_at = st, detail[:255], now
     out = {"servers": len(servers), "domains": 0}
     if include_domains:
-        domains = list(db.scalars(select(Domain)).unique())
-        if domain_ids is not None:
-            domains = [d for d in domains if d.id in domain_ids]
+        stmt = select(Domain).where(Domain.id.in_(domain_ids) if domain_ids is not None
+                                    else Domain.monitor_enabled.is_(True))
+        domains = list(db.scalars(stmt).unique())
         out.update(monitoring.monitor_domains(db, domains, force_ssl=True, triggered_by=triggered_by, now=now))
     return out
