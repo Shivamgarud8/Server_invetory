@@ -2,6 +2,7 @@
  *  A member is a client, a server, or a client on one server. */
 import { useState } from "react";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { useLoad, useLookups } from "../lib/hooks";
 import type { Client, GroupKind, Server, TargetGroup } from "../lib/types";
 import { Field, Modal, useUi } from "./ui";
@@ -29,6 +30,7 @@ export function GroupEditor({ kind, group, onClose, onSaved }: {
   kind: GroupKind; group: TargetGroup | null; onClose: () => void; onSaved: () => void;
 }) {
   const { toast } = useUi();
+  const { can } = useAuth();
   const lk = useLookups();
   const { data: servers } = useLoad(() => api.get<Server[]>("/servers").catch(() => [] as Server[]));
   const { data: clients } = useLoad(() => api.get<Client[]>("/clients").catch(() => [] as Client[]));
@@ -79,6 +81,9 @@ export function GroupEditor({ kind, group, onClose, onSaved }: {
         <div className="form-section">Members</div>
         <div className="full">
           {memberHelp()}
+          {(!can("clients.view") || !can("servers.view")) && <div className="alert warn" style={{ marginBottom: 8 }}>
+            The client and server lists need the {[!can("clients.view") && "Clients “View”", !can("servers.view") && "Server Inventory “View”"]
+              .filter(Boolean).join(" and ")} permission. Ask an admin to add it to your role.</div>}
           <table className="tbl">
             <thead><tr><th>Client</th><th>Server</th><th>Label (optional)</th><th /></tr></thead>
             <tbody>

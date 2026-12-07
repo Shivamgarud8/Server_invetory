@@ -11,6 +11,8 @@ import { useLoad, useLookups } from "../lib/hooks";
 import type { Application, Client, DeployRequest, DeployStatus, Deployment, Server, TargetGroup } from "../lib/types";
 
 export const DEPLOY_PERMS = ["deployments.request", "deployments.view", "deployments.review", "deployments.deploy", "deployments.manage"];
+/** Permissions that open the request list (deployments.manage alone only edits deployment groups) */
+export const REQUEST_PERMS = ["deployments.request", "deployments.view", "deployments.review", "deployments.deploy"];
 
 const STATUS: Record<DeployStatus, [string, string, string]> = {
   submitted: ["warn", "Waiting for review", "A reviewer needs to approve, reject or send it back."],
@@ -32,7 +34,9 @@ type Tab = "requests" | "groups";
 export function DeployRequests() {
   const { can } = useAuth();
   const [sp, setSp] = useSearchParams();
-  const tab = (sp.get("tab") as Tab) || "requests";
+  const seeRequests = REQUEST_PERMS.some(can);
+  const tab: Tab = !seeRequests ? "groups" : (sp.get("tab") as Tab) || "requests";
+  const openId = Number(sp.get("request")) || null;
   return (
     <>
       <PageHead title="Deployments" sub="Ask for a new version, get it approved, then record that it is live." />
@@ -40,24 +44,27 @@ export function DeployRequests() {
         <span><b>1</b> Request</span><i>→</i><span><b>2</b> Review</span><i>→</i><span><b>3</b> Deploy (outside the portal)</span><i>→</i><span><b>4</b> Mark deployed</span>
       </div>
       <div className="tabs">
-        <button className={tab === "requests" ? "active" : ""} onClick={() => setSp({})}>Requests</button>
+        {seeRequests && <button className={tab === "requests" ? "active" : ""} onClick={() => setSp({})}>Requests</button>}
         <button className={tab === "groups" ? "active" : ""} onClick={() => setSp({ tab: "groups" })}>Deployment groups</button>
       </div>
-      {tab === "requests" ? <RequestList /> : <DeploymentGroups canEdit={can("deployments.manage")} />}
+      {!seeRequests && <div className="alert info" style={{ marginBottom: 12 }}>
+        You can manage deployment groups. To see or make deployment requests you need the Deployments
+        “Request”, “View”, “Review” or “Deploy” permission.</div>}
+      {tab === "requests" ? <RequestList openId={openId} onOpen={(id) => setSp(id ? { request: String(id) } : {})} />
+        : <DeploymentGroups canEdit={can("deployments.manage")} />}
     </>
   );
 }
 
 // ---------------------------------------------------------------- list
 
-function RequestList() {
+function RequestList({ openId, onOpen }: { openId: number | null; onOpen: (id: number | null) => void }) {
   const { can } = useAuth();
   const [state, setState] = useState<"open" | "done" | "">("open");
   const [mine, setMine] = useState(false);
   const seeAll = can("deployments.view") || can("deployments.review") || can("deployments.deploy");
-  const { data, reload, loading } = useLoad(() => api.get<DeployRequest[]>("/deploy-requests", { state, mine: mine ? "true" : "" }), [state, mine]);
+  const { data, error, reload, loading } = useLoad(() => api.get<DeployRequest[]>("/deploy-requests", { state, mine: mine ? "true" : "" }), [state, mine]);
   const [form, setForm] = useState<DeployRequest | "new" | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
 
   return (
     <div className="card">
@@ -71,7 +78,7 @@ function RequestList() {
         <span className="spacer" />
         {can("deployments.request") && <button className="btn primary" onClick={() => setForm("new")}>+ New deployment request</button>}
       </div>
-      {!loading && !data?.length ? (
+      {error ? <div className="alert danger">Could not load deployment requests: {error}</div> : !loading && !data?.length ? (
         <div className="empty">{state === "open" ? "Nothing is waiting. " : "No requests here. "}
           {can("deployments.request") && <>Click <b>New deployment request</b> to ask for a new version.</>}</div>
       ) : (
@@ -80,7 +87,7 @@ function RequestList() {
             <thead><tr><th>#</th><th>Application</th><th>Where</th><th>Version</th><th>Status</th><th>Requested by</th><th>Updated</th></tr></thead>
             <tbody>
               {data?.map((r) => (
-                <tr key={r.id} className="clickable" onClick={() => setOpen(r.id)}>
+                <tr key={r.id} className="clickable" onClick={() => onOpen(r.id)}>
                   <td className="muted">#{r.id}</td>
                   <td><b>{r.application_name}</b>{r.component && <div className="small muted">{r.component}</div>}</td>
                   <td>
@@ -102,9 +109,9 @@ function RequestList() {
         </div>
       )}
       {form && <RequestForm initial={form === "new" ? null : form} onClose={() => setForm(null)}
-        onSaved={(r) => { setForm(null); reload(); setOpen(r.id); }} />}
-      {open != null && <RequestDetail id={open} onClose={() => setOpen(null)} onChanged={reload}
-        onEdit={(r) => { setOpen(null); setForm(r); }} />}
+        onSaved={(r) => { setForm(null); reload(); onOpen(r.id); }} />}
+      {openId != null && <RequestDetail id={openId} onClose={() => onOpen(null)} onChanged={reload}
+        onEdit={(r) => { onOpen(null); setForm(r); }} />}
     </div>
   );
 }
@@ -117,6 +124,9 @@ function versionFromUrl(url: string) {
   return m ? decodeURIComponent(m[1]) : "";
 }
 
+/** Choices that decide the targets; while none of them changes, an edited request keeps its targets */
+const WHERE_FIELDS = ["application_id", "environment_id", "component", "client_id", "server_id", "deployment_group_id"] as const;
+
 function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | null; onClose: () => void; onSaved: (r: DeployRequest) => void }) {
   const { toast } = useUi();
   const lk = useLookups();
@@ -125,7 +135,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
   const { data: servers } = useLoad(() => api.get<Server[]>("/servers").catch(() => [] as Server[]));
   const { data: dgroups } = useLoad(() => api.get<TargetGroup[]>("/groups", { kind: "deployment" }).catch(() => [] as TargetGroup[]));
   const { data: rgroups } = useLoad(() => api.get<TargetGroup[]>("/groups", { kind: "release" }).catch(() => [] as TargetGroup[]));
-  const [f, setF] = useState({
+  const [start] = useState(() => ({
     application_id: initial?.application_id ? String(initial.application_id) : "",
     environment_id: initial ? String(initial.environment.id) : "",
     component: initial?.component || "",
@@ -137,9 +147,14 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
     github_release_url: initial?.github_release_url || "",
     image_tag: initial?.image_tag || "",
     notes: initial?.notes || "",
-  });
+  }));
+  const [f, setF] = useState(start);
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
   const [busy, setBusy] = useState(false);
+  // Editing keeps the request's own targets until the user changes one of the "What" / "Where" choices
+  // (the request does not store its server choice, so re-resolving would widen it to every server).
+  const keepTargets = !!initial && WHERE_FIELDS.every((k) => f[k] === start[k]);
+  const keptIds = useMemo(() => new Set(initial?.targets.map((t) => t.id) || []), [initial]);
 
   // Instances of this application in this environment, to preview the targets as the user picks
   const { data: instances } = useLoad(
@@ -151,6 +166,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
   const components = useMemo(() => [...new Set((instances || []).map((d) => d.component))].sort(), [instances]);
   const targets = useMemo(() => {
     let list = instances || [];
+    if (keepTargets) return list.filter((d) => keptIds.has(d.id));
     if (f.component) list = list.filter((d) => d.component === f.component);
     if (f.client_id) list = list.filter((d) => d.client?.id === +f.client_id);
     if (f.server_id) list = list.filter((d) => d.server?.id === +f.server_id);
@@ -158,7 +174,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
     if (g) list = list.filter((d) => g.members.some((m) =>
       (!m.server || d.server?.id === m.server.id) && (!m.client || d.client?.id === m.client.id)));
     return list;
-  }, [instances, f.component, f.client_id, f.server_id, f.deployment_group_id, dgroups]);
+  }, [instances, f.component, f.client_id, f.server_id, f.deployment_group_id, dgroups, keepTargets, keptIds]);
 
   useEffect(() => {
     if (!f.requested_version && f.github_release_url) {
@@ -174,6 +190,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
       client_id: n(f.client_id), server_id: n(f.server_id), deployment_group_id: n(f.deployment_group_id),
       release_group_id: n(f.release_group_id), requested_version: f.requested_version,
       github_release_url: f.github_release_url, image_tag: f.image_tag, notes: f.notes,
+      target_ids: keepTargets ? [...keptIds] : [],
     };
     setBusy(true);
     try {
@@ -242,7 +259,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
           {!f.application_id || !f.environment_id ? <p className="small muted">Choose an application and environment to see the targets.</p>
             : !targets.length ? <div className="alert warn">Nothing matches. This application is not recorded there yet — add it under Applications &amp; Services, or change the choices above.</div>
               : <>
-                <p className="small" style={{ margin: "0 0 6px" }}><b>{targets.length}</b> target{targets.length === 1 ? "" : "s"} will get the new version:</p>
+                <p className="small" style={{ margin: "0 0 6px" }}><b>{targets.length}</b> target{targets.length === 1 ? "" : "s"} will get the new version{keepTargets ? " (the same targets as before — change a choice above to pick again)" : ""}:</p>
                 <div className="target-list">
                   {targets.map((d) => <span key={d.id} className="badge gray">{d.component}{d.client ? ` · ${d.client.name}` : ""} @ {d.server?.name || "—"} <span className="mono">{d.current_version}</span></span>)}
                 </div>
@@ -265,7 +282,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
 
 function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose: () => void; onChanged: () => void; onEdit: (r: DeployRequest) => void }) {
   const { toast, confirm } = useUi();
-  const { data: r, setData } = useLoad(() => api.get<DeployRequest>(`/deploy-requests/${id}`), [id]);
+  const { data: r, error, setData } = useLoad(() => api.get<DeployRequest>(`/deploy-requests/${id}`), [id]);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -302,7 +319,7 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
     if (await confirm("Cancel this request?", <p>It will be closed. You can make a new one later.</p>, true)) await act("cancel", undefined, "Cancelled");
   };
 
-  if (!r) return <Modal title={`Request #${id}`} onClose={onClose}><div className="empty">Loading…</div></Modal>;
+  if (!r) return <Modal title={`Request #${id}`} onClose={onClose}><div className="empty">{error || "Loading…"}</div></Modal>;
   const can = (a: string) => r.actions.includes(a as never);
   return (
     <Modal wide title={<>Request #{r.id} · {r.application_name}</>} onClose={onClose}

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { ClientChip, Empty, EnvBadge, Field, Modal, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api, download } from "../lib/api";
@@ -7,6 +7,7 @@ import { useAuth } from "../lib/auth";
 import { useDebounced, useLoad, useLookups } from "../lib/hooks";
 import type { Application, Client, Dependency, Deployment, Domain, History, Server } from "../lib/types";
 import { SERVICE_STYLE } from "../components/Architecture";
+import { REQUEST_PERMS } from "./DeployRequests";
 
 interface Matrix {
   environments: { id: number; name: string; color: string }[];
@@ -21,11 +22,11 @@ export function Versions() {
   const setTab = (t: Tab) => setSp(t === "deployments" ? {} : { tab: t });
   return (
     <>
-      <PageHead title="Version Management" sub="What is deployed where — with full change history" />
+      <PageHead title="Applications & Services" sub="Installed versions — what runs where, with full change history" />
       <div className="tabs">
         {(["deployments", "matrix", "history", "applications"] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-            {{ deployments: "Deployments", matrix: "Environment comparison", history: "Version history", applications: "Applications" }[t]}
+            {{ deployments: "Installed versions", matrix: "Environment comparison", history: "Version history", applications: "Applications" }[t]}
           </button>
         ))}
       </div>
@@ -76,7 +77,7 @@ function Deployments() {
         <select value={app} onChange={(e) => setApp(e.target.value)}><option value="">All applications</option>{apps?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
         <span className="spacer" />
         <button className="btn" onClick={() => download("/deployments/export", params).catch((e) => toast(e.message, true))}>⇩ Export</button>
-        {can("versions.create") && <button className="btn primary" onClick={() => setAdding("new")}>+ Track deployment</button>}
+        {can("versions.create") && <button className="btn primary" onClick={() => setAdding("new")}>+ Track installed version</button>}
       </div>
       <div className="table-wrap">
         <table className="tbl">
@@ -106,7 +107,7 @@ function Deployments() {
             ))}
           </tbody>
         </table>
-        {data && !data.length && <Empty>No deployments tracked yet.</Empty>}
+        {data && !data.length && <Empty>No installed versions tracked yet.</Empty>}
       </div>
       {adding && <DeploymentForm initial={adding === "new" ? null : adding} apps={apps || []} onClose={() => setAdding(null)} onSaved={() => { setAdding(null); reload(); }} />}
       {updating && <UpdateVersion d={updating} onClose={() => setUpdating(null)} onSaved={() => { setUpdating(null); reload(); }} />}
@@ -124,12 +125,13 @@ function UpdateVersion({ d, onClose, onSaved }: { d: Deployment; onClose: () => 
   const { toast } = useUi();
   const [v, setV] = useState("");
   const [image, setImage] = useState(d.image || "");
+  const [githubUrl, setGithubUrl] = useState("");
   const [notes, setNotes] = useState("");
   const [when, setWhen] = useState("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await api.post(`/deployments/${d.id}/version`, { new_version: v, image, notes: notes || null, deployed_at: when ? new Date(when).toISOString() : null });
+      await api.post(`/deployments/${d.id}/version`, { new_version: v, image, github_url: githubUrl || null, notes: notes || null, deployed_at: when ? new Date(when).toISOString() : null });
       toast(`${d.component} → ${v}`);
       onSaved();
     } catch (e) {
@@ -147,6 +149,7 @@ function UpdateVersion({ d, onClose, onSaved }: { d: Deployment; onClose: () => 
         <Field label="New version" required><input className="mono" required autoFocus value={v} onChange={(e) => setV(e.target.value)} placeholder="v3.33.5" /></Field>
         <Field label="Deployed at"><input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></Field>
         <Field label="Image" full><input className="mono" value={image} onChange={(e) => setImage(e.target.value)} placeholder="harbor.internal/tagid/admin-api:v3.33.5" /></Field>
+        <Field label="GitHub release link (optional)" full><input value={githubUrl} onChange={(e) => setGithubUrl(e.target.value)} placeholder="https://github.com/<org>/<repo>/releases/tag/v3.33.5" /></Field>
         <Field label="Notes / change reference" full><textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Release notes, ticket, MR link…" /></Field>
       </form>
     </Modal>
@@ -164,6 +167,7 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
     application_id: String(initial?.application.id || ""), component: initial?.component || "", server_id: String(initial?.server?.id || ""),
     environment_id: String(initial?.environment.id || ""), current_version: initial?.current_version || "", image: initial?.image || "", notes: initial?.notes || "",
     service_type: initial?.service_type || "other", port: initial?.port ? String(initial.port) : "", protocol: initial?.protocol || "", health_url: initial?.health_url || "",
+    github_url: initial?.github_url || "",
   });
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
   const pickServer = (id: string) => {
@@ -207,6 +211,7 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
         <Field label="Port"><input type="number" min={1} max={65535} value={f.port} onChange={(e) => set("port", e.target.value)} /></Field>
         <Field label="Protocol"><input value={f.protocol} onChange={(e) => set("protocol", e.target.value)} placeholder="HTTP, TCP, AMQP…" /></Field>
         <Field label="Health URL"><input value={f.health_url} onChange={(e) => set("health_url", e.target.value)} placeholder="https://api.example.com/health" /></Field>
+        <Field label="GitHub release link (optional)" full><input value={f.github_url} onChange={(e) => set("github_url", e.target.value)} placeholder="https://github.com/<org>/<repo>/releases/tag/v3.33.4" /></Field>
         <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
         {!apps.length && <div className="alert warn full">Create an application in the Applications tab first.</div>}
       </form>
@@ -246,18 +251,20 @@ function MatrixView() {
             ))}
           </tbody>
         </table>
-        {!rows.length && <Empty>{onlyDrift ? "No drift — every component runs the same version everywhere ✓" : "No deployments tracked yet."}</Empty>}
+        {!rows.length && <Empty>{onlyDrift ? "No drift — every component runs the same version everywhere ✓" : "No installed versions tracked yet."}</Empty>}
       </div>
     </div>
   );
 }
 
 function HistoryTable({ deploymentId, q }: { deploymentId?: number; q?: string }) {
+  const { can } = useAuth();
+  const openRequests = REQUEST_PERMS.some(can);
   const { data } = useLoad(() => api.get<History[]>("/version-history", { deployment_id: deploymentId, q }), [deploymentId, q]);
   return (
     <div className="table-wrap">
       <table className="tbl">
-        <thead><tr><th>When</th><th>Application</th><th>Component</th><th>Server</th><th>Env</th><th>Change</th><th>By</th><th>Notes</th></tr></thead>
+        <thead><tr><th>When</th><th>Application</th><th>Component</th><th>Server</th><th>Env</th><th>Change</th><th>Source</th><th>By</th><th>Notes</th></tr></thead>
         <tbody>
           {data?.map((h) => (
             <tr key={h.id}>
@@ -265,6 +272,14 @@ function HistoryTable({ deploymentId, q }: { deploymentId?: number; q?: string }
               <td><b>{h.application_name}</b></td><td>{h.component}</td><td>{h.server_name || "—"}</td>
               <td><span className="badge gray">{h.environment_name}</span></td>
               <td className="mono nowrap">{h.old_version ? <><span className="muted">{h.old_version}</span> → </> : <span className="badge ok">new</span>} <b>{h.new_version}</b></td>
+              <td className="small nowrap">
+                {h.source === "deployment"
+                  ? h.deployment_request_id && openRequests
+                    ? <Link to={`/deployments?request=${h.deployment_request_id}`}>Deployment request #{h.deployment_request_id}</Link>
+                    : <>Deployment request{h.deployment_request_id ? ` #${h.deployment_request_id}` : ""}</>
+                  : <span className="muted">Manual</span>}
+                {h.github_url && <div><a href={h.github_url} target="_blank" rel="noopener noreferrer">GitHub release ↗</a></div>}
+              </td>
               <td className="small">{h.changed_by}</td>
               <td className="small muted" style={{ maxWidth: 260 }}>{h.notes}</td>
             </tr>
@@ -310,7 +325,7 @@ function Applications() {
     }
   };
   const remove = async (a: Application) => {
-    if (!(await confirm(`Delete application ${a.name}?`, <p>This removes its {a.deployment_count} tracked deployment(s). Version history is kept.</p>))) return;
+    if (!(await confirm(`Delete application ${a.name}?`, <p>This removes its {a.deployment_count} installed version(s). Version history is kept.</p>))) return;
     await api.del(`/applications/${a.id}`).then(reload).catch((e) => toast(e.message, true));
   };
 
@@ -318,7 +333,7 @@ function Applications() {
     <div className="card">
       <div className="filters"><span className="spacer" />{can("versions.create") && <button className="btn primary" onClick={() => open("new")}>+ Add application</button>}</div>
       <table className="tbl">
-        <thead><tr><th>Application</th><th>Category</th><th>Description</th><th>Repository</th><th>Deployments</th><th /></tr></thead>
+        <thead><tr><th>Application</th><th>Category</th><th>Description</th><th>Repository</th><th>Installed</th><th /></tr></thead>
         <tbody>
           {data?.map((a) => (
             <tr key={a.id}>

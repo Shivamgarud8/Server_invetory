@@ -17,7 +17,7 @@ interface Result {
 const KINDS = [
   { key: "servers", title: "Server Inventory", sheet: "Server Inventory.xlsx", into: "servers + specs + networks", order: 1 },
   { key: "credentials", title: "Password Management", sheet: "Password.xlsx", into: "credentials (passwords encrypted)", order: 2 },
-  { key: "versions", title: "Version Management", sheet: "Version.xlsx", into: "applications + deployments + history", order: 3 },
+  { key: "versions", title: "Installed versions", sheet: "Version.xlsx", into: "applications + installed versions + history", order: 3 },
 ] as const;
 
 export function ImportPage() {
@@ -72,6 +72,8 @@ export function ImportPage() {
         <p className="small muted" style={{ margin: 0 }}>
           Column headers are matched flexibly ("Server Name", "server", "IP", "Private IP"…). Environments accept PROD/Production, STAGING/Stage, UAT, TEST/QA, DEV.
           Existing records are updated by name. The import is all-or-nothing: if any row fails, nothing is saved.
+          Server IPs: only the IP columns you fill in are replaced; other IPs stay. Versions: when one server runs the
+          same application for several clients, add a Client column so the right one is updated.
         </p>
         <div className="row">
           <button className="btn" disabled={!file || busy} onClick={() => run(true)}>1. Validate (dry run)</button>

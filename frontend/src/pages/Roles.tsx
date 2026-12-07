@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
 import type { Permission, Role } from "../lib/types";
-import { ACTION_LABELS, MODULE_LABELS, groupPerms } from "./Users";
+import { MODULE_LABELS, actionLabel, groupPerms } from "./Users";
 
 export function Roles() {
   const { can } = useAuth();
@@ -44,7 +44,7 @@ export function Roles() {
                 <tr><td colSpan={roles.length + 1} style={{ background: "var(--panel-2)", fontWeight: 700, fontSize: 12, textTransform: "uppercase", letterSpacing: "0.05em" }}>{MODULE_LABELS[m] || m}</td></tr>
                 {perms.filter((p) => p.module === m).map((p) => (
                   <tr key={p.code}>
-                    <td><span>{ACTION_LABELS[p.action] || p.action}</span> <span className="small muted">— {p.description}</span></td>
+                    <td><span>{actionLabel(p.action)}</span> <span className="small muted">— {p.description}</span></td>
                     {roles.map((r) => <td key={r.id}>{r.permissions.includes(p.code) ? <span style={{ color: "var(--ok)", fontWeight: 700 }}>✓</span> : <span className="muted">·</span>}</td>)}
                   </tr>
                 ))}
@@ -82,7 +82,7 @@ function RoleForm({ initial, perms, onClose, onSaved }: { initial: Role | null; 
         <Field label="Description"><input value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
         <div className="full card table-wrap">
           <table className="tbl perm-grid">
-            <thead><tr><th>Module</th>{g.actions.map((a) => <th key={a}>{ACTION_LABELS[a]}</th>)}</tr></thead>
+            <thead><tr><th>Module</th>{g.actions.map((a) => <th key={a}>{actionLabel(a)}</th>)}</tr></thead>
             <tbody>
               {g.modules.map((m) => (
                 <tr key={m}><td><b>{MODULE_LABELS[m] || m}</b></td>

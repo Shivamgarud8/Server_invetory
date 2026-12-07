@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { Forbidden, Layout } from "./components/Layout";
+import { ARCHITECTURE_PERMS, Forbidden, Layout } from "./components/Layout";
 import { UiProvider } from "./components/ui";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { ThemeProvider } from "./lib/theme";
@@ -37,9 +37,10 @@ try {
   /* ignore */
 }
 
-function Guard({ perm, children }: { perm?: string | string[]; children: React.ReactNode }) {
+/** perm: one permission, or a list where any one is enough; all: a list where every one is needed */
+function Guard({ perm, all, children }: { perm?: string | string[]; all?: string[]; children: React.ReactNode }) {
   const { can } = useAuth();
-  const ok = !perm || (Array.isArray(perm) ? perm.some(can) : can(perm));
+  const ok = (!perm || (Array.isArray(perm) ? perm.some(can) : can(perm))) && (!all || all.every(can));
   return <>{ok ? children : <Forbidden />}</>;
 }
 
@@ -55,7 +56,7 @@ function App() {
         <Route path="clients" element={<Guard perm="clients.view"><Clients /></Guard>} />
         <Route path="clients/:id" element={<Guard perm="clients.view"><ClientWorkspace /></Guard>} />
         <Route path="domains" element={<Guard perm="clients.view"><Domains /></Guard>} />
-        <Route path="architecture" element={<Guard perm="clients.view"><ArchitecturePage /></Guard>} />
+        <Route path="architecture" element={<Guard all={ARCHITECTURE_PERMS}><ArchitecturePage /></Guard>} />
         <Route path="monitoring" element={<Guard perm="servers.view"><Monitoring /></Guard>} />
         <Route path="backup" element={<Guard perm="backup.export"><Backup /></Guard>} />
         <Route path="reports" element={<Guard perm="reports.manage"><Reports /></Guard>} />

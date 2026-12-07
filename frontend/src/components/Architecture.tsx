@@ -25,6 +25,7 @@ import { toPng, toSvg } from "html-to-image";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { idUpgrader } from "../lib/diagramIds";
 import type { Credential, Database, Deployment, Domain, Server } from "../lib/types";
 import { SecretCell } from "./SecretCell";
 import { EnvBadge, HealthBadge, Modal, fmtDate, useUi } from "./ui";
@@ -229,14 +230,21 @@ function styleEdge(e: Edge, theme: DiagramTheme): Edge {
 }
 
 function merge(gen: { nodes: FlowNode[]; edges: Edge[] }, saved: SavedLayout | null, theme: DiagramTheme) {
-  const byId = new Map((saved?.nodes || []).map((n) => [n.id, n]));
+  // Layouts saved before 3.0.0 use the old service box ids: map them to the current ones (exact ids win)
+  const up = idUpgrader(gen.nodes);
+  const byId = new Map<string, SavedLayout["nodes"][number]>();
+  for (const s of saved?.nodes || []) {
+    const id = up(s.id);
+    if (id === s.id || !byId.has(id)) byId.set(id, s);
+  }
   const nodes: FlowNode[] = gen.nodes.map((n) => {
     const s = byId.get(n.id);
     if (!s) return n;
     const style = { ...(n.style || {}) } as Record<string, unknown>;
     if (s.width) style.width = s.width;
     if (s.height) style.height = s.height;
-    return { ...n, position: s.position, style, data: { ...n.data, ...(s.data?.label ? { label: s.data.label } : {}), ...(s.data?.color ? { color: s.data.color } : {}) } };
+    // _renamed keeps a saved name on the next "Save layout"
+    return { ...n, position: s.position, style, data: { ...n.data, ...(s.data?.label ? { label: s.data.label, _renamed: true } : {}), ...(s.data?.color ? { color: s.data.color } : {}) } };
   });
   for (const s of saved?.nodes || []) {
     if ((s.data?.kind === "custom" || s.data?.kind === "note") && !nodes.some((n) => n.id === s.id)) {
@@ -244,7 +252,8 @@ function merge(gen: { nodes: FlowNode[]; edges: Edge[] }, saved: SavedLayout | n
     }
   }
   const ids = new Set(nodes.map((n) => n.id));
-  const manual = (saved?.edges || []).filter((e) => (e.data as { kind?: string })?.kind === "manual" && ids.has(e.source) && ids.has(e.target));
+  const manual = (saved?.edges || []).map((e) => ({ ...e, source: up(e.source), target: up(e.target) }))
+    .filter((e) => (e.data as { kind?: string })?.kind === "manual" && ids.has(e.source) && ids.has(e.target));
   const edges = [...gen.edges, ...manual].filter((e) => ids.has(e.source) && ids.has(e.target)).map((e) => styleEdge(e, theme));
   return { nodes, edges };
 }

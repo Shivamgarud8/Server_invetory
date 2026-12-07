@@ -252,7 +252,7 @@ function Infrastructure({ c, onChange }: { c: Client; onChange: () => void }) {
       </div>
 
       <div className="card">
-        <div className="card-head"><h2>Applications & containers</h2><span className="badge gray">{data.instances.length}</span><span className="spacer" /><Link to="/versions" className="small">Manage in Version Management</Link></div>
+        <div className="card-head"><h2>Applications & containers</h2><span className="badge gray">{data.instances.length}</span><span className="spacer" /><Link to="/versions" className="small">Manage in Applications &amp; Services</Link></div>
         <div className="table-wrap">
           <table className="tbl">
             <thead><tr><th>Application</th><th>Container</th><th>Server</th><th>Port</th><th>Database</th><th>Domain</th><th>Version</th><th>Env</th></tr></thead>

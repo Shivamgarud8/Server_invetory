@@ -22,6 +22,7 @@ from ..deps import Principal, require
 from ..models import (
     Application,
     ApplicationVersion,
+    Client,
     Credential,
     CredentialType,
     Environment,
@@ -44,10 +45,11 @@ COLUMNS = {
         "hostname": ["hostname", "fqdn"],
         "environment": ["environment", "env"],
         "server_type": ["servertype", "type", "role"],
+        "primary_ip": ["primaryip"],  # which of the IPs below is the main one (the portal's own export has it)
         "private_ip": ["privateip", "ip", "ipaddress", "internalip"],
         "public_ip": ["publicip", "externalip"],
-        "vpn_ip": ["vpnip", "netbirdip"],
-        "network_ip": ["networkip", "additionalip", "otherip"],
+        "vpn_ip": ["vpnip", "netbirdip", "vpnnetbirdip", "vpnnetbird"],
+        "network_ip": ["networkip", "additionalip", "additionalips", "otherip"],
         "provider": ["provider", "cloud"],
         "location": ["location", "region", "datacenter"],
         "os_name": ["os", "operatingsystem", "osname"],
@@ -88,6 +90,7 @@ COLUMNS = {
     "versions": {
         "application": ["application", "app", "applicationname"],
         "component": ["component", "service", "module"],
+        "client": ["client", "customer", "clientname"],
         "server": ["server", "servername"],
         "environment": ["environment", "env"],
         "version": ["version", "currentversion"],
@@ -194,6 +197,7 @@ class Ctx:
         self.types = {t.name.lower(): t for t in db.scalars(select(CredentialType))}
         self.servers = {s.name.lower(): s for s in db.scalars(select(Server))}
         self.apps = {a.name.lower(): a for a in db.scalars(select(Application))}
+        self.clients = {c.name.lower(): c for c in db.scalars(select(Client))}
 
     def env(self, v) -> Environment:
         key = str(v).strip().upper()
@@ -218,6 +222,14 @@ class Ctx:
             out.append(self.tags[name])
         return out
 
+    def client(self, v) -> Client | None:
+        if v in (None, "", "-"):
+            return None
+        c = self.clients.get(str(v).strip().lower())
+        if not c:
+            raise ValueError(f"unknown client '{v}' (add the client first)")
+        return c
+
     def server(self, v) -> Server | None:
         if v in (None, "", "-"):
             return None
@@ -227,14 +239,33 @@ class Ctx:
         return s
 
 
+IP_COLUMNS = {"private": "private_ip", "public": "public_ip", "vpn": "vpn_ip", "additional": "network_ip"}
+
+
+def _merge_networks(s: Server, given: dict[str, list[str]], primary_ip: str | None) -> list[dict]:
+    """IPs for a server after an import: the IP types filled in on the row are replaced, every other type is
+    kept as it is. Labels of IPs that stay are kept. The primary is the row's Primary IP if it is one of the IPs,
+    otherwise the current primary if it stays (build_networks picks one when neither applies)."""
+    old = [(n.ip_type, str(n.ip_address).split("/")[0], n.label, n.is_primary) for n in s.networks]
+    labels = {(t, ip): label for t, ip, label, _ in old}
+    items = [(t, ip, label) for t, ip, label, _ in old if t not in given]
+    items += [(t, ip, labels.get((t, ip)) or ("network" if t == "additional" else None))
+              for t, ips in given.items() for ip in ips]
+    ips = [ip for _, ip, _ in items]
+    primary = primary_ip if primary_ip in ips else next((ip for _, ip, _, p in old if p and ip in ips), None)
+    out, marked = [], False
+    for t, ip, label in items:
+        is_primary = not marked and ip == primary
+        marked = marked or is_primary
+        out.append({"ip_type": t, "ip_address": ip, "is_primary": is_primary, "label": label})
+    return out
+
+
 def _import_server(ctx: Ctx, r: dict) -> str:
     env = ctx.env(r["environment"])
-    networks = (
-        [("private", ip) for ip in _ips(r.get("private_ip"))]
-        + [("public", ip) for ip in _ips(r.get("public_ip"))]
-        + [("vpn", ip) for ip in _ips(r.get("vpn_ip"))]
-        + [("additional", ip) for ip in _ips(r.get("network_ip"))]
-    )
+    given = {t: _ips(r.get(col)) for t, col in IP_COLUMNS.items() if r.get(col) not in (None, "")}
+    given = {t: ips for t, ips in given.items() if ips}
+    primary_ip = str(r.get("primary_ip") or "").split("/")[0].strip() or None  # only used if it is one of the IPs
     name = str(r["name"]).strip()
     s = ctx.servers.get(name.lower())
     action = "update" if s else "create"
@@ -260,12 +291,13 @@ def _import_server(ctx: Ctx, r: dict) -> str:
         v = _num(r.get(f))
         if v is not None:
             setattr(s.spec, f, v)
-    if networks:
+    if given:
+        items = _merge_networks(s, given, primary_ip)
         if s.networks:
+            # Remove old IPs first so the "one primary per server" index never sees two primaries at once
             s.networks = []
             ctx.db.flush()
-        s.networks = build_networks([{"ip_type": t, "ip_address": ip, "is_primary": False,
-                                      "label": "network" if t == "additional" else None} for t, ip in networks])
+        s.networks = build_networks(items)
     if "tags" in r:
         s.tags = ctx.tag_list(r["tags"])
     return action
@@ -305,6 +337,7 @@ def _import_credential(ctx: Ctx, r: dict) -> tuple[str, Credential]:
 def _import_version(ctx: Ctx, r: dict, who: str) -> str:
     env = ctx.env(r["environment"])
     server = ctx.server(r.get("server"))
+    client = ctx.client(r.get("client"))
     app_name = str(r["application"]).strip()
     app = ctx.apps.get(app_name.lower())
     if app is None:
@@ -318,16 +351,26 @@ def _import_version(ctx: Ctx, r: dict, who: str) -> str:
 
     d = None
     if app.id:
-        d = ctx.db.scalar(select(ApplicationVersion).where(
+        # One server can run this application once per client: with a Client column the row names one of them,
+        # without one it may only update an instance when exactly one matches.
+        stmt = select(ApplicationVersion).where(
             ApplicationVersion.application_id == app.id, ApplicationVersion.component == component,
             ApplicationVersion.environment_id == env.id,
-            ApplicationVersion.server_id.is_(None) if server is None else ApplicationVersion.server_id == server.id))
+            ApplicationVersion.server_id.is_(None) if server is None else ApplicationVersion.server_id == server.id)
+        if client is not None:
+            stmt = stmt.where(ApplicationVersion.client_id == client.id)
+        found = list(ctx.db.scalars(stmt).unique())
+        if len(found) > 1:
+            raise ValueError(f"{len(found)} client instances match "
+                             f"({', '.join(sorted(x.client.name if x.client else 'no client' for x in found))}) "
+                             "— add a Client column to say which one")
+        d = found[0] if found else None
     if d and d.current_version == version:
         return "unchanged"
     old = d.current_version if d else (str(r["previous_version"]) if r.get("previous_version") else None)
     if d is None:
         d = ApplicationVersion(application=app, component=component, server=server, environment=env,
-                               current_version=version)
+                               client=client, current_version=version)
         ctx.db.add(d)
         action = "create"
     else:
@@ -343,7 +386,8 @@ def _import_version(ctx: Ctx, r: dict, who: str) -> str:
     ctx.db.flush()
     ctx.db.add(VersionHistory(
         application_version_id=d.id, application_name=app.name, component=component,
-        server_name=server.name if server else None, environment_name=env.name, old_version=old,
+        server_name=server.name if server else None, environment_name=env.name,
+        client_name=d.client.name if d.client else None, old_version=old,
         new_version=version, changed_by=who, changed_at=deployed_at, notes="Imported",
     ))
     return action
@@ -393,7 +437,8 @@ async def run_import(
         counts[action] += 1
         if kind == "credentials" and r.get("password"):
             secrets.append((cred, str(r["password"])))
-        label = r.get("name") or f"{r.get('application')} / {r.get('component') or ''}"
+        label = r.get("name") or (f"{r.get('application')} / {r.get('component') or ''}"
+                                  + (f" · {r['client']}" if r.get("client") else ""))
         results.append({"row": i, "action": action, "label": str(label),
                         "has_password": bool(kind == "credentials" and r.get("password"))})
 
@@ -433,8 +478,8 @@ def template(kind: str, _: Principal = Depends(require("import.run"))):
                     "Disk Usage", "Docker Version", "Compose Version", "Status", "Owner", "Purpose", "Tags", "Notes"],
         "credentials": ["Credential Name", "Type", "Category", "Server", "Environment", "IP", "Port", "Username",
                         "Password", "URL", "Service", "Description", "Owner", "Status", "Expiry Date", "Tags", "Notes"],
-        "versions": ["Application", "Component", "Server", "Environment", "Version", "Previous Version", "Image",
-                     "Deployment Date", "Notes"],
+        "versions": ["Application", "Component", "Client", "Server", "Environment", "Version", "Previous Version",
+                     "Image", "Deployment Date", "Notes"],
     }[kind]
     example = {
         "servers": ["srv-p-03-db", "srv-p-03-db.internal", "PROD", "Database Server", "10.80.0.13", "", "", "", "Hetzner",
@@ -442,7 +487,8 @@ def template(kind: str, _: Principal = Depends(require("import.run"))):
                     "Active", "Shivam", "PostgreSQL / Redis / RabbitMQ / MinIO", "DATABASE CRITICAL", ""],
         "credentials": ["srv-p-03-db Root", "SSH", "Server", "srv-p-03-db", "PROD", "10.80.0.13", "22", "root",
                         "", "", "ssh", "Production database server root access", "Shivam", "Active", "", "CRITICAL", ""],
-        "versions": ["TagID API", "Admin API", "srv-p-01-app", "PROD", "v3.33.4", "v3.33.3", "", "2026-10-08", ""],
+        "versions": ["TagID API", "Admin API", "Snitch", "srv-p-01-app", "PROD", "v3.33.4", "v3.33.3", "", "2026-10-08",
+                     ""],
     }[kind]
     wb = Workbook()
     ws = wb.active

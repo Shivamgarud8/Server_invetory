@@ -8,14 +8,21 @@ import { useLoad, useLookups } from "../lib/hooks";
 import type { Override, Permission, Role, SessionInfo, User } from "../lib/types";
 
 export const MODULE_LABELS: Record<string, string> = {
-  dashboard: "Dashboard", credentials: "Password Management", servers: "Server Inventory", versions: "Version Management",
-  users: "User Management", roles: "Roles", audit: "Audit Logs", settings: "Settings", import: "Excel Import",
+  dashboard: "Dashboard", clients: "Clients", credentials: "Password Management", servers: "Server Inventory",
+  versions: "Applications & Services", users: "User Management", roles: "Roles", audit: "Audit Logs", settings: "Settings",
+  import: "Excel Import", backup: "Backup & Recovery", reports: "Email & Reports", deployments: "Deployments", monitoring: "Monitoring",
 };
-export const ACTIONS = ["view", "view_password", "create", "update", "delete", "export", "manage", "run"];
+/** Preferred column order; any other action in the backend catalog gets its own column after these. */
+export const ACTIONS = ["view", "view_password", "view_history", "create", "update", "delete", "export", "export_secrets",
+  "restore", "request", "review", "deploy", "check", "manage", "run"];
 export const ACTION_LABELS: Record<string, string> = {
-  view: "View", view_password: "View Password", create: "Add", update: "Edit", delete: "Delete", export: "Export", manage: "Manage", run: "Run",
+  view: "View", view_password: "View Password", view_history: "Password History", create: "Add", update: "Edit", delete: "Delete",
+  export: "Export", export_secrets: "Export Secrets", restore: "Restore", request: "Request", review: "Review", deploy: "Deploy",
+  check: "Check", manage: "Manage", run: "Run",
 };
+export const actionLabel = (a: string) => ACTION_LABELS[a] || a.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
+/** Columns come from the permissions the backend returns, so every permission gets a checkbox. */
 export function groupPerms(perms: Permission[]) {
   const modules: string[] = [];
   const byKey = new Map<string, Permission>();
@@ -23,7 +30,8 @@ export function groupPerms(perms: Permission[]) {
     if (!modules.includes(p.module)) modules.push(p.module);
     byKey.set(`${p.module}.${p.action}`, p);
   }
-  const actions = ACTIONS.filter((a) => perms.some((p) => p.action === a));
+  const present = [...new Set(perms.map((p) => p.action))];
+  const actions = [...ACTIONS.filter((a) => present.includes(a)), ...present.filter((a) => !ACTIONS.includes(a))];
   return { modules, actions, byKey };
 }
 
@@ -250,7 +258,7 @@ function UserForm({ initial, onClose, onSaved }: { initial: User | null; onClose
         {g && (
           <div className="full table-wrap card">
             <table className="tbl perm-grid">
-              <thead><tr><th>Module</th>{g.actions.map((a) => <th key={a}>{ACTION_LABELS[a]}</th>)}</tr></thead>
+              <thead><tr><th>Module</th>{g.actions.map((a) => <th key={a}>{actionLabel(a)}</th>)}</tr></thead>
               <tbody>
                 {g.modules.map((m) => (
                   <tr key={m}>
