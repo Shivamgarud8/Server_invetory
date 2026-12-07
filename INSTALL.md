@@ -34,7 +34,7 @@ Everything the deployment needs comes from **one file: `.env`**.
 | OS | Ubuntu 22.04/24.04, or any Linux with Docker |
 | Docker | Engine 24+ with the Compose v2 plugin (`docker compose version`) |
 | Resources | 1 vCPU, 1 GB RAM, 2 GB disk (plus database storage) |
-| PostgreSQL | Included (`server-db` container). Or an existing PostgreSQL 13+ |
+| PostgreSQL | Included (`server-db` container, PostgreSQL 18). Or an existing **PostgreSQL 15 or newer** (3.0.0 uses features that 13 and 14 do not have) |
 | Network | Free ports on the server: `FRONTEND_PORT` 3006 (users), `BACKEND_PORT` 8090 (API), `DB_PORT` 5269 (database — keep it firewalled to admins only) |
 | Tools | `git`, `openssl` |
 
@@ -164,7 +164,7 @@ Connect from the server: `psql -h 127.0.0.1 -p 5269 -U infra_manager_app tagid_i
 
 ### Optional — use an existing PostgreSQL instead
 
-Empty `COMPOSE_PROFILES`, then pick the case that matches.
+Empty `COMPOSE_PROFILES`, then pick the case that matches. The server must run **PostgreSQL 15 or newer**.
 
 #### A. Existing PostgreSQL on the same server
 
@@ -355,6 +355,13 @@ This procedure was tested end to end. Every stored password decrypted correctly 
 
 **Back up first.** Then update the code and restart. Migrations run automatically when the backend starts.
 
+**Existing PostgreSQL only (not `server-db`):** 3.0.0 needs PostgreSQL **15 or newer**. On 13 or 14 the migration fails
+and the backend keeps restarting. Check the version first:
+
+```bash
+bash -c '. scripts/_env.sh && pg "$DB_USER" "$DB_PASSWORD" psql -d "$DB_NAME" -Atc "SHOW server_version"'
+```
+
 ```bash
 cd ~/DevOps/Server_invetory
 ./scripts/backup.sh                       # database dump into BACKUP_DIR (keep it until you are happy)
@@ -368,21 +375,68 @@ curl -s http://localhost:${BACKEND_PORT:-8090}/api/health
 ```
 
 Your data, users and `.env` are kept. Existing built-in roles automatically receive the new permissions; custom roles keep what you gave them.
+If you already made a custom role called **Manager**, it stays exactly as it is, and the new built-in role is added as
+**Manager (built-in)** (the backend log says so).
+IPs of type *network* or *management* become *additional*; the old type is kept at the start of the label
+(for example `management: iLO`).
 
 - **v2.1.0** adds the clients, domains, architecture, password-history, report and backup tables (migration `0002`).
 - **v3.0.0** adds multi-role servers, client ↔ server links, databases and Nginx routes (`0003`); SSL / uptime
   monitoring and Prometheus / Grafana / Uptime Kuma settings (`0004`); release groups, deployment groups and
   deployment requests (`0005`); the **Manager** role; and the black / white / grey theme.
 
-**Going back** (only if something is wrong):
+### Going back to 2.1.0 (only if something is wrong)
+
+Run these in the project folder, in this order. Step 2 uses the 3.0.0 image, so do it **before** step 3.
 
 ```bash
-docker compose exec tagid-portal-backend alembic downgrade 0002   # removes only the 3.0.0 tables/columns
-git checkout <previous commit or tag>                             # e.g. git checkout 41bf709
-APP_VERSION=2.1.0 docker compose up -d --build
+# 1. stop everything that writes to the database (a running 3.0.0 backend would upgrade it again)
+docker compose stop tagid-portal-scheduler tagid-portal-backend
+
+# 2. undo the 3.0.0 migrations (0005 → 0002). Works even when the backend keeps restarting.
+docker compose run --rm --no-deps --entrypoint alembic tagid-portal-backend downgrade 0002
+
+# 3. the 2.1.0 code and image tag (the sed does nothing if the line is missing; 2.1.0 is then the default)
+git checkout v2.1.0
+sed -i 's/^APP_VERSION=.*/APP_VERSION=2.1.0/' .env
+
+# 4. build and start 2.1.0, then check
+docker compose up -d --build
+docker compose exec tagid-portal-backend alembic current      # must say 0002
 ```
 
-If anything else goes wrong, restore the dump you made first: `./scripts/restore.sh <file>.dump`.
+**What the downgrade keeps:** all data 2.1.0 knows (servers, IPs, clients, domains, credentials and their history,
+installed versions and version history, users, roles, settings). Each installed version also keeps its client in a
+column 2.1.0 does not use, so upgrading to 3.0.0 again later puts every instance back with the right client.
+Instances you add while 2.1.0 runs have no client after that upgrade; set it on the Versions page.
+
+**What the downgrade loses** (it exists only in 3.0.0):
+
+- SSL and uptime results and history, per-domain check settings, downtime events, and the Prometheus / cAdvisor /
+  Grafana fields on servers and clients (the integration settings themselves stay)
+- release groups, deployment groups, deployment requests and their comments
+- databases, Nginx routes, container names and domains of instances, GitHub links, the *source* of history rows
+- a server with several roles becomes *combined*; a server shared by several clients keeps only the first client
+  (lowest id); *additional* IPs go back to *network* or *management*; which IP is primary is forgotten
+
+If several clients ran the same component on one server, 2.1.0 lists those rows side by side (without the client),
+and it will not stop you adding that component there once more. The downgrade prints a warning in that case.
+The Manager role and the new permissions stay in the role list; 2.1.0 ignores them.
+
+**Want exactly the pre-upgrade data instead?** Restore the dump you made before upgrading. Keep the backend and
+scheduler stopped (step 1) and do it before step 4:
+
+- after step 2 worked: `./scripts/restore.sh backups/<file>.dump`
+- if step 2 failed: empty the portal's database first, then restore. This deletes **everything** in `DB_NAME`, so only
+  do it when you have the dump:
+
+  ```bash
+  bash -c '. scripts/_env.sh && pg "$DB_USER" "$DB_PASSWORD" psql -d "$DB_NAME" -c "SET client_min_messages = warning; DROP SCHEMA public CASCADE; CREATE SCHEMA public;"'
+  ./scripts/restore.sh backups/<file>.dump
+  ```
+
+Restoring the dump straight over a 3.0.0 database fails (`cannot drop constraint users_pkey … depends on it`),
+because the dump does not know the 3.0.0 tables. Both ways above avoid that.
 
 ## 10. Troubleshooting
 

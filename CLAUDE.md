@@ -1,11 +1,12 @@
 # TagID CloudOps (formerly TagID Infra Manager) — Agent Guide
 
-Upgrade in progress (ships as 3.0.0). Spec: `docs/SPEC.md` (§1–§24). Plan + checklist: `docs/PLAN.md`. Do one phase per session.
+3.0.0 = Phases 1–5 + grey theme; Phases 6–8 are open. Spec: `docs/SPEC.md` (§1–§24). Plan + checklist: `docs/PLAN.md`. Do one phase per session.
 
 ## Stack
 - Backend: Python 3.12, FastAPI 0.115, SQLAlchemy 2.0 (sync, `Session`), Alembic, psycopg 3, Pydantic 2, httpx
 - Frontend: React 18 + TypeScript + Vite 5, react-router 6, @xyflow/react (diagrams), html-to-image (export), recharts (charts). No UI kit; plain CSS in `frontend/src/styles.css`
-- DB: PostgreSQL 18 (`server-db` container on :5269, or external via `DB_*`)
+- DB: PostgreSQL 18 (`server-db` container on :5269, or external via `DB_*`; external needs 15+: 0005 uses
+  `UNIQUE NULLS NOT DISTINCT`, the uptime chart uses `date_bin`)
 - Secrets: HashiCorp Vault KV v2 or local AES-256-GCM (`VAULT_PROVIDER`)
 - Docker Compose: UI :3006 (nginx, proxies /api) → API :8090 → DB; `tagid-portal-scheduler` = background worker
 
@@ -24,8 +25,10 @@ backend/app/
   architecture.py  relation-based diagram graph
   scheduler.py     worker loop (advisory lock): email reports, checks, daily snapshots
   reports.py backup.py config.py db.py preflight.py secrets_init.py netutil.py
-backend/alembic/versions/   0001 … 0004 (each has downgrade())
-backend/tests/              end-to-end pytest against a real PostgreSQL
+backend/alembic/versions/   0001 … 0005 (each has downgrade(); 0003's downgrade keeps application_versions.client_id
+                            so instances keep their client and upgrade can run again)
+backend/tests/              end-to-end pytest against a real PostgreSQL; test_v3_fix_upgrade.py runs 0002 ↔ head
+                            in its own scratch database (needs CREATEDB)
 frontend/src/  main.tsx (routes + Guard perm) · components/Layout.tsx (sidebar) · pages/*.tsx · lib/api.ts, types.ts, auth.tsx
                components/monitoring.tsx (badges, links) · TimeChart.tsx (recharts, lazy-loaded)
 scripts/       init-env.sh, backup.sh, restore.sh, setup-db.sh
@@ -49,7 +52,8 @@ npm run build                                      # tsc -b + vite build: must p
 ## Rules
 1. Never break existing features or endpoints. Extend; don't rename routes or columns that are in use.
 2. Migrations: one new file per phase, `down_revision` = current head, additive, with a working `downgrade()`.
-   Backfill existing data (e.g. `servers.role` → `server_roles`) inside the migration.
+   Backfill existing data (e.g. `servers.role` → `server_roles`) inside the migration. Upgrade → downgrade → upgrade
+   must work on data, not only on an empty DB: extend `tests/test_v3_fix_upgrade.py` for new data moves.
 3. Every new endpoint uses `require("<module>.<action>")`; add new codes to `permissions.CATALOG` and
    the built-in roles. Respect environment scoping (`deps.py`) and client scoping once it exists.
 4. Every create/update/delete calls `audit(...)` with `diff(before, after)`. Never put secrets in audit, logs,
@@ -57,8 +61,8 @@ npm run build                                      # tsc -b + vite build: must p
 5. No fake or sample data in graphs/dashboards. If a data source isn't configured, show "not configured".
 6. Outbound calls (Prometheus, Grafana, Uptime Kuma, GitHub, SMTP) go through httpx with timeouts; their
    URLs/tokens live in settings (`app_settings`, tokens encrypted).
-7. The portal never executes commands on real servers. Deployments run only through a configured, authorized
-   integration (e.g. GitHub Actions dispatch) and report back.
+7. The portal never executes commands on real servers and never runs deployments. It records them: people deploy
+   outside the portal (CI, Portainer, by hand), then mark the request deployed (versions update) or failed.
 8. Status colors: green = ok, yellow = warning, red = critical, grey = unknown/not checked.
 9. Keep `models.py`/`schemas.py` single files; append new classes in a section per module.
 10. Update `docs/PLAN.md` checkboxes and README module table when a phase lands. No production deploys.
