@@ -10,7 +10,8 @@ from ..audit import audit
 from ..config import get_settings
 from ..db import get_db
 from ..deps import Principal, require
-from ..models import ReportRun
+from ..models import Domain, ReportRun
+from .clients import _domain_q
 
 router = APIRouter(prefix="/api", tags=["reports"])
 
@@ -162,7 +163,19 @@ class CheckIn(BaseModel):
 @router.post("/monitoring/check")
 def check_now(body: CheckIn, request: Request, db: Session = Depends(get_db),
               p: Principal = Depends(require("servers.view"))):
-    res = health.run_checks(db, body.server_ids, body.domain_ids, triggered_by=p.user.username)
+    """Servers need servers.view. Domains (uptime + SSL) need monitoring.check, like the per-domain recheck: without it
+    "check everything" checks only servers. Only domains of the user's environments are checked."""
+    check_domains = p.can("monitoring.check")
+    if body.domain_ids and not check_domains:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: monitoring.check")
+    domain_ids = None
+    if check_domains:
+        allowed = _domain_q(p, None, None).with_only_columns(Domain.id).order_by(None)
+        allowed = (allowed.where(Domain.monitor_enabled.is_(True)) if body.domain_ids is None
+                   else allowed.where(Domain.id.in_(body.domain_ids)))
+        domain_ids = list(db.scalars(allowed))
+    res = health.run_checks(db, body.server_ids, domain_ids, triggered_by=p.user.username,
+                            include_domains=check_domains)
     audit(db, request, "STATUS_CHECK_RUN", p.user, details=res)
     db.commit()
     return res

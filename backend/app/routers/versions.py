@@ -91,6 +91,24 @@ def _check_refs(db: Session, p: Principal, body: DeploymentIn) -> None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown domain")
 
 
+DUPLICATE = "This component is already tracked on that server/environment — update its version instead"
+
+
+def _check_unique(db: Session, body: DeploymentIn, own_id: int | None = None) -> None:
+    """One instance per application/component/server/environment/client. The database key treats an empty server or
+    client as always different, so shared (no-client) instances are checked here, with "none" equal to "none"."""
+    stmt = select(ApplicationVersion.id).where(
+        ApplicationVersion.application_id == body.application_id,
+        ApplicationVersion.component == body.component,
+        ApplicationVersion.server_id.is_not_distinct_from(body.server_id),
+        ApplicationVersion.environment_id == body.environment_id,
+        ApplicationVersion.client_id.is_not_distinct_from(body.client_id))
+    if own_id is not None:
+        stmt = stmt.where(ApplicationVersion.id != own_id)
+    if db.scalar(stmt.limit(1)) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, DUPLICATE)
+
+
 def _label(d: ApplicationVersion) -> str:
     who = f" [{d.client.name}]" if d.client else ""
     return f"{d.application.name} / {d.component}{who} @ {d.server.name if d.server else '-'} ({d.environment.name})"
@@ -210,6 +228,7 @@ def export_deployments(
 @router.post("/deployments", response_model=DeploymentOut, status_code=201)
 def create_deployment(body: DeploymentIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("versions.create"))):
     _check_refs(db, p, body)
+    _check_unique(db, body)
     data = body.model_dump()
     data["deployed_at"] = data["deployed_at"] or datetime.now(timezone.utc)
     d = ApplicationVersion(**data, updated_by_id=p.user.id)
@@ -218,7 +237,7 @@ def create_deployment(body: DeploymentIn, request: Request, db: Session = Depend
         db.flush()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "This component is already tracked on that server/environment — update its version instead")
+        raise HTTPException(status.HTTP_409_CONFLICT, DUPLICATE)
     db.refresh(d)
     _history(db, d, None, d.current_version, p.user.username, body.notes)
     audit(db, request, "VERSION_CREATED", p.user, entity_type="deployment", entity_id=d.id, entity_label=_label(d),
@@ -232,6 +251,9 @@ def edit_deployment(dep_id: int, body: DeploymentIn, request: Request, db: Sessi
     """Edit the tracking record itself (component, server, env, notes). Version changes go through /version."""
     d = _get_dep(db, p, dep_id)
     _check_refs(db, p, body)
+    key = ("application_id", "component", "server_id", "environment_id", "client_id")
+    if any(getattr(d, k) != getattr(body, k) for k in key):
+        _check_unique(db, body, d.id)
     old_version = d.current_version
     d.application_id = body.application_id
     d.component = body.component
@@ -246,7 +268,8 @@ def edit_deployment(dep_id: int, body: DeploymentIn, request: Request, db: Sessi
     d.client_id = body.client_id
     d.container_name = body.container_name
     d.domain_id = body.domain_id
-    d.github_url = body.github_url
+    if "github_url" in body.model_fields_set:  # not sent = keep the link a deployment recorded; "" clears it
+        d.github_url = body.github_url
     d.updated_by_id = p.user.id
     try:
         db.flush()
@@ -284,6 +307,14 @@ def rollback_version(dep_id: int, request: Request, db: Session = Depends(get_db
     d = _get_dep(db, p, dep_id)
     if not d.previous_version:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "No previous version recorded")
+    # The image and GitHub link belong to the release being rolled back: bring back the ones recorded when the
+    # previous version was last installed. No link recorded → none. History from before 3.0.0 has no image → keep it.
+    last = db.scalar(select(VersionHistory).where(
+        VersionHistory.application_version_id == d.id, VersionHistory.new_version == d.previous_version,
+    ).order_by(VersionHistory.changed_at.desc(), VersionHistory.id.desc()).limit(1))
+    d.github_url = last.github_url if last else None
+    if last and last.image:
+        d.image = last.image
     return update_version(dep_id, VersionUpdateIn(new_version=d.previous_version, notes="Rollback"), request, db, p)
 
 
@@ -305,8 +336,7 @@ def list_dependencies(
 ):
     stmt = select(ServiceDependency)
     if client_id:
-        ids = select(ApplicationVersion.id).join(Server, ApplicationVersion.server_id == Server.id).where(
-            Server.client_id == client_id)
+        ids = select(ApplicationVersion.id).where(ApplicationVersion.client_id == client_id)
         stmt = stmt.where(or_(ServiceDependency.from_service_id.in_(ids), ServiceDependency.to_service_id.in_(ids)))
     return list(db.scalars(stmt))
 

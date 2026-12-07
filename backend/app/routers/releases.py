@@ -3,7 +3,11 @@
 The portal records and approves deployments; it does not run them. The flow is:
 request → review (approve / reject / send back) → someone deploys outside the portal → marks it deployed or failed.
 "Deployed" writes the new version on every target with a version-history row (source = deployment).
+
+Users limited to some environments see a group only when its environment is one of theirs (or it has none), and
+only its members on their servers; they edit only groups of their own environments.
 """
+import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -37,6 +41,7 @@ from ..schemas import (
     DeployRequestOut,
     DeployResultIn,
     DeployTargetOut,
+    GroupMemberOut,
     ReviewIn,
     TargetGroupIn,
     TargetGroupOut,
@@ -73,11 +78,29 @@ def _group_edit_perm(kind: str) -> str:
     return "versions.update" if kind == RELEASE else "deployments.manage"
 
 
-def _get_group(db: Session, group_id: int) -> TargetGroup:
+def _get_group(db: Session, p: Principal, group_id: int) -> TargetGroup:
     g = db.get(TargetGroup, group_id)
-    if not g:
+    if not g or not (g.environment_id is None or p.can_env(g.environment_id)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Group not found")
     return g
+
+
+def _member_visible(p: Principal, m: TargetGroupMember) -> bool:
+    return m.server is None or p.can_env(m.server.environment_id)
+
+
+def _group_out(p: Principal, g: TargetGroup) -> TargetGroupOut:
+    out = TargetGroupOut.model_validate(g)
+    out.members = [GroupMemberOut.model_validate(m) for m in g.members if _member_visible(p, m)]
+    return out
+
+
+def _require_group_env(p: Principal, environment_id: int | None) -> None:
+    """A restricted user may only save groups of their own environments; a group with no environment covers all."""
+    if environment_id is None and p.env_ids() is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only users with access to all environments can edit "
+                                                       "groups that have no environment")
+    p.require_env(environment_id)
 
 
 def _check_name(db: Session, kind: str, name: str, own_id: int | None = None) -> None:
@@ -86,16 +109,21 @@ def _check_name(db: Session, kind: str, name: str, own_id: int | None = None) ->
         raise HTTPException(status.HTTP_409_CONFLICT, "A group with this name already exists")
 
 
-def _set_members(db: Session, g: TargetGroup, body: TargetGroupIn) -> None:
+def _set_members(db: Session, p: Principal, g: TargetGroup, body: TargetGroupIn) -> None:
     for m in body.members:
-        if m.server_id is not None and not db.get(Server, m.server_id):
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown server")
+        if m.server_id is not None:
+            srv = db.get(Server, m.server_id)
+            if not srv or not p.can_env(srv.environment_id):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown server")
         if m.client_id is not None and not db.get(Client, m.client_id):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown client")
+    # members on servers this user cannot see were not shown to them: keep them
+    kept = [(m.server_id, m.client_id, m.label) for m in g.members if not _member_visible(p, m)]
     g.members.clear()
     db.flush()  # free the unique (group, server, client) slots before re-adding
-    for i, m in enumerate(body.members):
-        g.members.append(TargetGroupMember(server_id=m.server_id, client_id=m.client_id, label=m.label, sort_order=i))
+    for i, (server_id, client_id, label) in enumerate([*((m.server_id, m.client_id, m.label) for m in body.members),
+                                                         *kept]):
+        g.members.append(TargetGroupMember(server_id=server_id, client_id=client_id, label=label, sort_order=i))
 
 
 @router.get("/groups", response_model=list[TargetGroupOut])
@@ -103,19 +131,24 @@ def list_groups(kind: str, db: Session = Depends(get_db), p: Principal = Depends
     if kind not in (RELEASE, DEPLOYMENT):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "kind must be release or deployment")
     _need_any(p, *_group_view_perms(kind))
-    return list(db.scalars(select(TargetGroup).where(TargetGroup.kind == kind).order_by(TargetGroup.name)))
+    stmt = select(TargetGroup).where(TargetGroup.kind == kind).order_by(TargetGroup.name)
+    env_ids = p.env_ids()
+    if env_ids is not None:
+        stmt = stmt.where(or_(TargetGroup.environment_id.is_(None), TargetGroup.environment_id.in_(env_ids or {-1})))
+    return [_group_out(p, g) for g in db.scalars(stmt).unique()]
 
 
 @router.post("/groups", response_model=TargetGroupOut, status_code=201)
 def create_group(body: TargetGroupIn, request: Request, db: Session = Depends(get_db), p: Principal = Depends(_user)):
     _need_any(p, _group_edit_perm(body.kind))
+    _require_group_env(p, body.environment_id)
     if body.environment_id is not None:
         get_env(db, body.environment_id)
     _check_name(db, body.kind, body.name.strip())
     g = TargetGroup(kind=body.kind, name=body.name.strip(), description=body.description, color=body.color,
                     environment_id=body.environment_id)
     db.add(g)
-    _set_members(db, g, body)
+    _set_members(db, p, g, body)
     try:
         db.flush()
     except IntegrityError:
@@ -125,21 +158,23 @@ def create_group(body: TargetGroupIn, request: Request, db: Session = Depends(ge
           details={"members": len(g.members)})
     db.commit()
     db.refresh(g)
-    return g
+    return _group_out(p, g)
 
 
 @router.put("/groups/{group_id}", response_model=TargetGroupOut)
 def update_group(group_id: int, body: TargetGroupIn, request: Request, db: Session = Depends(get_db),
                  p: Principal = Depends(_user)):
-    g = _get_group(db, group_id)
+    g = _get_group(db, p, group_id)
     _need_any(p, _group_edit_perm(g.kind))
     if body.kind != g.kind:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "A group's kind cannot change")
+    _require_group_env(p, g.environment_id)
+    _require_group_env(p, body.environment_id)
     if body.environment_id is not None:
         get_env(db, body.environment_id)
     _check_name(db, g.kind, body.name.strip(), g.id)
     g.name, g.description, g.color, g.environment_id = body.name.strip(), body.description, body.color, body.environment_id
-    _set_members(db, g, body)
+    _set_members(db, p, g, body)
     try:
         db.flush()
     except IntegrityError:
@@ -149,13 +184,14 @@ def update_group(group_id: int, body: TargetGroupIn, request: Request, db: Sessi
           details={"members": len(g.members)})
     db.commit()
     db.refresh(g)
-    return g
+    return _group_out(p, g)
 
 
 @router.delete("/groups/{group_id}", status_code=204)
 def delete_group(group_id: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(_user)):
-    g = _get_group(db, group_id)
+    g = _get_group(db, p, group_id)
     _need_any(p, _group_edit_perm(g.kind))
+    _require_group_env(p, g.environment_id)
     audit(db, request, "GROUP_DELETED", p.user, entity_type=f"{g.kind}_group", entity_id=g.id, entity_label=g.name)
     db.delete(g)
     db.commit()
@@ -181,11 +217,11 @@ def _member_instances(db: Session, p: Principal, m: TargetGroupMember, extra=())
 def group_consistency(group_id: int, db: Session = Depends(get_db), p: Principal = Depends(_user)):
     """One row per member, one column per application/component. A column is 'same' when every member that runs it
     runs the same version. Only members of this group are compared with each other."""
-    g = _get_group(db, group_id)
+    g = _get_group(db, p, group_id)
     _need_any(p, *_group_view_perms(g.kind))
     per_member: list[tuple[TargetGroupMember, dict[tuple[str, str], set[str]]]] = []
     columns: set[tuple[str, str]] = set()
-    for m in g.members:
+    for m in (m for m in g.members if _member_visible(p, m)):
         found: dict[tuple[str, str], set[str]] = defaultdict(set)
         extra = [ApplicationVersion.environment_id == g.environment_id] if g.environment_id else []
         for d in _member_instances(db, p, m, extra):
@@ -224,7 +260,8 @@ def _get_req(db: Session, p: Principal, req_id: int) -> DeploymentRequest:
 def _actions(p: Principal, r: DeploymentRequest) -> list[str]:
     mine = r.requested_by_id == p.user.id
     reviewer = p.can("deployments.review")
-    acts = ["comment"]
+    # view-only roles may read the conversation; the requester, reviewers and deployers take part in it
+    acts = ["comment"] if mine or reviewer or p.can("deployments.deploy") else []
     if r.status in EDITABLE and (mine or reviewer):
         acts.append("edit")
     if r.status in EDITABLE and reviewer:
@@ -259,6 +296,24 @@ def _event(r: DeploymentRequest, who: str, body: str, kind: str = "event") -> No
     r.comments.append(DeploymentComment(author=who, kind=kind, body=body))
 
 
+_VERSION_LIKE = re.compile(r"^[vV]?\d")
+
+
+def _retag(image: str | None, tag: str) -> str:
+    """Put a request's image tag on one target's image: "harbor/tagid/api:4.26.0" + "4.27.0" → "harbor/tagid/api:4.27.0".
+    A digest (@sha256:…) is replaced by the tag; a registry port ("harbor:5000/…") is not a tag. A value with "/", ":"
+    or "@" is a full image reference and is used as given; so is the tag when the target has no image, or when its
+    image is itself a bare tag ("4.26.0")."""
+    if not image or any(ch in tag for ch in "/:@"):
+        return tag
+    name = image.split("@", 1)[0]
+    if "/" not in name and ":" not in name and _VERSION_LIKE.match(name):
+        return tag
+    if name.rfind(":") > name.rfind("/"):
+        name = name[:name.rfind(":")]
+    return f"{name}:{tag}"
+
+
 def _resolve_targets(db: Session, p: Principal, body: DeployRequestIn) -> list[ApplicationVersion]:
     base = scope(select(ApplicationVersion), ApplicationVersion.environment_id, p.env_ids()).where(
         ApplicationVersion.application_id == body.application_id,
@@ -277,7 +332,7 @@ def _resolve_targets(db: Session, p: Principal, body: DeployRequestIn) -> list[A
     if body.server_id:
         stmt = stmt.where(ApplicationVersion.server_id == body.server_id)
     if body.deployment_group_id:
-        g = _get_group(db, body.deployment_group_id)
+        g = _get_group(db, p, body.deployment_group_id)
         member_conds = [c for c in (_member_filter(m) for m in g.members) if c]
         if not member_conds:
             return []
@@ -294,7 +349,7 @@ def _apply_body(db: Session, p: Principal, r: DeploymentRequest, body: DeployReq
     if body.client_id is not None and not db.get(Client, body.client_id):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown client")
     for gid, kind in ((body.release_group_id, RELEASE), (body.deployment_group_id, DEPLOYMENT)):
-        if gid is not None and _get_group(db, gid).kind != kind:
+        if gid is not None and _get_group(db, p, gid).kind != kind:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Group {gid} is not a {kind} group")
     targets = _resolve_targets(db, p, body)
     if not targets:
@@ -371,6 +426,8 @@ def update_request(req_id: int, body: DeployRequestIn, request: Request, db: Ses
 @router.post("/deploy-requests/{req_id}/comments", response_model=DeployRequestOut)
 def add_comment(req_id: int, body: CommentIn, db: Session = Depends(get_db), p: Principal = Depends(_user)):
     r = _get_req(db, p, req_id)
+    if "comment" not in _actions(p, r):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the requester, reviewers and deployers can comment on this request")
     _event(r, p.user.username, body.body.strip(), kind="comment")
     r.updated_at = datetime.now(timezone.utc)
     db.commit()
@@ -428,7 +485,8 @@ def record_result(req_id: int, body: DeployResultIn, request: Request, db: Sessi
         for d in r.targets:
             if d.current_version != r.requested_version:
                 apply_version(db, d, r.requested_version, who, user_id=p.user.id,
-                              notes=body.notes or f"Deployment request #{r.id}", image=r.image_tag,
+                              notes=body.notes or f"Deployment request #{r.id}",
+                              image=_retag(d.image, r.image_tag) if r.image_tag else None,
                               github_url=r.github_release_url, source="deployment", request_id=r.id)
                 changed += 1
         r.status = "deployed"

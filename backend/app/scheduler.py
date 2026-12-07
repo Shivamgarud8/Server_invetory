@@ -53,7 +53,10 @@ def tick() -> None:
                     db.commit()
                     log.info("Server checks done: %s", res)
 
-                # 2b. domains whose own interval is due (uptime every check, SSL every `check_hours`)
+                # 2b. domains whose own interval is due (uptime every check, SSL every `check_hours`);
+                # domains whose monitoring was turned off while down get their open downtime closed
+                if monitoring.close_unmonitored_downtime(db, now):
+                    db.commit()
                 if mon.get("enabled"):
                     due = monitoring.due_domains(db, now)
                     if due:
