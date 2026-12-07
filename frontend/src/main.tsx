@@ -9,6 +9,7 @@ import { ArchitecturePage } from "./pages/ArchitecturePage";
 import { AuditLogs } from "./pages/AuditLogs";
 import { Backup } from "./pages/Backup";
 import { ClientWorkspace, Clients } from "./pages/Clients";
+import { DEPLOY_PERMS, DeployRequests } from "./pages/DeployRequests";
 import { Domains } from "./pages/Domains";
 import { Monitoring } from "./pages/Monitoring";
 import { Reports } from "./pages/Reports";
@@ -18,6 +19,7 @@ import { GeneratorPage } from "./pages/GeneratorPage";
 import { ImportPage } from "./pages/ImportPage";
 import { ForcePasswordChange, Login } from "./pages/Login";
 import { Profile } from "./pages/Profile";
+import { Releases } from "./pages/Releases";
 import { Roles } from "./pages/Roles";
 import { ServerDetail } from "./pages/ServerDetail";
 import { Servers } from "./pages/Servers";
@@ -35,9 +37,10 @@ try {
   /* ignore */
 }
 
-function Guard({ perm, children }: { perm?: string; children: React.ReactNode }) {
+function Guard({ perm, children }: { perm?: string | string[]; children: React.ReactNode }) {
   const { can } = useAuth();
-  return <>{!perm || can(perm) ? children : <Forbidden />}</>;
+  const ok = !perm || (Array.isArray(perm) ? perm.some(can) : can(perm));
+  return <>{ok ? children : <Forbidden />}</>;
 }
 
 function App() {
@@ -60,6 +63,8 @@ function App() {
         <Route path="servers" element={<Guard perm="servers.view"><Servers /></Guard>} />
         <Route path="servers/:id" element={<Guard perm="servers.view"><ServerDetail /></Guard>} />
         <Route path="versions" element={<Guard perm="versions.view"><Versions /></Guard>} />
+        <Route path="releases" element={<Guard perm="versions.view"><Releases /></Guard>} />
+        <Route path="deployments" element={<Guard perm={DEPLOY_PERMS}><DeployRequests /></Guard>} />
         <Route path="generator" element={<GeneratorPage />} />
         <Route path="users" element={<Guard perm="users.view"><Users /></Guard>} />
         <Route path="roles" element={<Guard perm="users.view"><Roles /></Guard>} />

@@ -141,7 +141,8 @@ def test_domain_monitoring_flow(admin, monkeypatch):
     d = r.json()
     # Registered for monitoring automatically, due on the next scheduler tick
     assert d["monitor_enabled"] is True and d["check_interval_min"] == 10 and d["next_check_at"] is None
-    assert [x.id for x in monitoring.due_domains(_db(), NOW)] == [d["id"]]
+    with _db() as db:
+        assert [x.id for x in monitoring.due_domains(db, NOW)] == [d["id"]]
 
     row = _mon(admin)
     assert row["ssl_source"] == "manual" and row["ssl_status"] == "unknown" and row["uptime"]["24h"] is None
@@ -198,7 +199,8 @@ def test_domain_monitoring_flow(admin, monkeypatch):
 
     # Turning monitoring off removes the domain from the scheduler
     admin.put(f"/api/domains/{d['id']}", json={**body, "name": "www.example.com", "monitor_enabled": False})
-    assert monitoring.due_domains(_db(), NOW + timedelta(days=1)) == []
+    with _db() as db:
+        assert monitoring.due_domains(db, NOW + timedelta(days=1)) == []
 
 
 def _db():

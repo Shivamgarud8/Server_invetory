@@ -124,6 +124,7 @@ export interface Deployment {
   client: ClientBrief | null;
   container_name: string | null;
   domain_id: number | null;
+  github_url: string | null;
 }
 
 export interface History {
@@ -138,6 +139,11 @@ export interface History {
   changed_by: string | null;
   changed_at: string;
   notes: string | null;
+  client_name: string | null;
+  image: string | null;
+  github_url: string | null;
+  source: "manual" | "deployment";
+  deployment_request_id: number | null;
 }
 
 export interface Permission { id: number; code: string; module: string; action: string; description: string }
@@ -333,3 +339,31 @@ export interface Database {
 
 export interface Dependency { id: number; from_service_id: number; to_service_id: number; protocol: string | null; port: number | null; label: string | null }
 export interface PasswordHistoryEntry { id: number; valid_from: string | null; replaced_at: string; replaced_by: string | null; reason: string | null }
+
+// ---------------------------------------------------------------- releases & deployments (3.0)
+export type GroupKind = "release" | "deployment";
+export interface GroupMember { id: number; server: { id: number; name: string } | null; client: ClientBrief | null; label: string | null; display: string }
+export interface TargetGroup { id: number; kind: GroupKind; name: string; description: string | null; color: string; environment: Environment | null; members: GroupMember[] }
+export interface Consistency {
+  group_id: number;
+  columns: { application: string; component: string; state: "same" | "mismatch"; expected: string | null }[];
+  rows: { member_id: number; display: string; cells: { versions: string[] }[] }[];
+  mismatches: number;
+}
+export type DeployStatus = "submitted" | "changes_requested" | "approved" | "rejected" | "cancelled" | "deployed" | "failed";
+export type DeployAction = "comment" | "edit" | "review" | "cancel" | "result";
+export interface DeployRequest {
+  id: number; status: DeployStatus;
+  application_id: number | null; application_name: string; component: string | null;
+  client: ClientBrief | null; environment: Environment;
+  release_group_id: number | null; release_group_name: string | null;
+  deployment_group_id: number | null; deployment_group_name: string | null;
+  current_version: string | null; requested_version: string;
+  github_release_url: string | null; image_tag: string | null; notes: string | null;
+  requested_by_id: number | null; requested_by_name: string;
+  reviewed_by_name: string | null; reviewed_at: string | null;
+  created_at: string; updated_at: string;
+  targets: { id: number; component: string; client_name: string | null; server_name: string | null; current_version: string }[];
+  actions: DeployAction[];
+  comments: { id: number; author: string; kind: "comment" | "event"; body: string; created_at: string }[] | null;
+}

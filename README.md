@@ -24,6 +24,8 @@ Browser ──http──▶ :3006 tagid-portal-frontend (React UI, forwards /api
 | **Password rotation & history** | Click the 🔑 on any credential to generate a password (keyword suggestions such as `tagid cloud` always include at least 12 random characters) and assign it with a reason. The previous password moves to an **encrypted 5-version history**: a timeline shows when, by whom and why each change happened, and revealing an old version needs re-authentication. Each credential is either *static* or *periodic* (with an interval and next-rotation date), and overdue or upcoming rotations show on the dashboard and in reports. A change is marked **awaiting verification** until someone confirms it was also changed on the real system (✅). |
 | **Server Inventory** | Servers with multiple IPs (private, public, network, management), CPU, RAM and disk (with a usage bar), OS and kernel, Docker and Compose versions, tags, owner and purpose. Each server has a detail page showing its credentials, its deployed apps and its change history. **Paste server facts**: you run a read-only one-liner on the server and paste its output to fill in the form. |
 | **Version Management** | Records what version runs on which server and in which environment. Includes one-click **Update version**, **Rollback** to the previous version, the full version history, and an **environment comparison matrix** that highlights drift (for example PROD running an older version than STAGING). |
+| **Release groups** | Name a set of clients and/or servers that should always run the same version (for example all retail clients). Each group shows one table: members × application parts. **Green** = everyone on the same version, **yellow ▲** = this one differs from the others. Groups are never compared with each other. |
+| **Deployments** | Simple request → review → record flow. Anyone with *request* asks for a new version (pick a deployment group, a client or a server; the portal shows exactly which targets it will touch). A reviewer **approves**, **rejects** or **sends it back** with a comment. Once it is deployed (outside the portal: CI, Portainer, by hand), someone marks it **deployed** — every target's version and the version history update automatically — or **failed** (nothing changes). Every step is in the request's activity list and in the audit log. The portal never runs a deployment itself. |
 | **User Management** | Several logins, each with one or more roles. Per-user **allow/deny overrides** for single permissions. **Environment restriction**: a user limited to STAGING + UAT cannot see PROD servers, credentials or deployments at all. Also: reset passwords, unlock accounts, reset 2FA, and view or revoke active sessions. |
 | **Roles & Permissions** | Built-in roles plus custom roles, edited through a permission grid. |
 | **Password Generator** | Runs in the browser using the Web Crypto CSPRNG. Options: length, character sets, excluded characters, avoid look-alike characters, and keyword (memorable) mode. Includes a strength meter and **Use password** to fill a credential form. Open it from the top-bar button, with Ctrl+Shift+G, or by **triple-clicking 🔑**. Generated passwords are never sent to the server. |
@@ -37,25 +39,34 @@ Browser ──http──▶ :3006 tagid-portal-frontend (React UI, forwards /api
 
 "View Password" is a **separate permission** from "View". A user can browse credentials without ever being able to reveal one.
 
-| Permission | Super Admin | Admin | DevOps | Developer | Auditor | Viewer |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Credentials: view | ✓ | ✓ | ✓ | ✓ | ✓ | |
-| Credentials: **view password** | ✓ | ✓ | ✓ | | | |
-| Credentials: add / edit | ✓ | ✓ | ✓ | | | |
-| Credentials: delete / export | ✓ | ✓ | | | | |
-| Servers: view | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Servers: add / edit / delete | ✓ | ✓ | ✓ | | | |
-| Versions: view | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Versions: add / edit / delete | ✓ | ✓ | ✓ | | | |
-| Users: view | ✓ | ✓ | | | ✓ | |
-| Users: add / edit / delete | ✓ | ✓ | | | | |
-| Roles: manage | ✓ | | | | | |
-| Audit logs | ✓ | ✓ | | | ✓ | |
-| Settings / Import | ✓ | ✓ | DevOps: import | | | |
-| Monitoring: view (SSL, uptime, metrics) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Monitoring: recheck | ✓ | ✓ | ✓ | | | |
-| Monitoring: integrations & SSL thresholds | ✓ | ✓ | | | | |
+**Manager** (new in 3.0.0) is read-only on the inventory and reviews and approves deployment requests.
+
+| Permission | Super Admin | Admin | DevOps | Developer | Auditor | Manager | Viewer |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Dashboard | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Credentials: view | ✓ | ✓ | ✓ | ✓ | ✓ | | |
+| Credentials: **view password** | ✓ | ✓ | ✓ | | | | |
+| Credentials: add / edit | ✓ | ✓ | ✓ | | | | |
+| Credentials: delete / export | ✓ | ✓ | | | | | |
+| Servers: view | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Servers: add / edit / delete | ✓ | ✓ | ✓ | | | | |
+| Versions: view | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Versions: add / edit / delete | ✓ | ✓ | ✓ | | | | |
+| Users: view | ✓ | ✓ | | | ✓ | | |
+| Users: add / edit / delete | ✓ | ✓ | | | | | |
+| Roles: manage | ✓ | | | | | | |
+| Audit logs | ✓ | ✓ | | | ✓ | | |
+| Settings / Import | ✓ | ✓ | DevOps: import | | | | |
+| Monitoring: view (SSL, uptime, metrics) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Monitoring: recheck | ✓ | ✓ | ✓ | | | | |
+| Monitoring: integrations & SSL thresholds | ✓ | ✓ | | | | | |
+| Deployments: request (and follow own requests) | ✓ | ✓ | ✓ | ✓ | | | |
+| Deployments: view all requests | ✓ | ✓ | ✓ | | ✓ | ✓ | |
+| Deployments: approve / reject / send back | ✓ | ✓ | | | | ✓ | |
+| Deployments: mark deployed / failed | ✓ | ✓ | | | | ✓ | |
+| Deployment groups: manage | ✓ | ✓ | | | | | |
+| Release groups: view | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Release groups: add / edit (same as Versions: edit) | ✓ | ✓ | ✓ | | | | |
 
 Rules that are always enforced:
 

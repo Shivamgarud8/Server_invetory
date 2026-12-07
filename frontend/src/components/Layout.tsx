@@ -5,7 +5,7 @@ import { Footer, ThemeSwitcher, useTheme } from "../lib/theme";
 import { GeneratorModal } from "./PasswordGenerator";
 import { EnvBadge } from "./ui";
 
-interface Item { to: string; label: string; icon: string; perm?: string }
+interface Item { to: string; label: string; icon: string; perm?: string | string[] }
 
 const SECTIONS: { title: string; items: Item[] }[] = [
   {
@@ -22,6 +22,8 @@ const SECTIONS: { title: string; items: Item[] }[] = [
       { to: "/credentials", label: "Password Management", icon: "🔐", perm: "credentials.view" },
       { to: "/servers", label: "Server Inventory", icon: "🖥", perm: "servers.view" },
       { to: "/versions", label: "Applications & Services", icon: "📦", perm: "versions.view" },
+      { to: "/releases", label: "Release Groups", icon: "⧉", perm: "versions.view" },
+      { to: "/deployments", label: "Deployments", icon: "🚀", perm: ["deployments.request", "deployments.view", "deployments.review", "deployments.deploy", "deployments.manage"] },
       { to: "/domains", label: "Domains & DNS", icon: "🌐", perm: "clients.view" },
       { to: "/monitoring", label: "Monitoring", icon: "📡", perm: "servers.view" },
       { to: "/generator", label: "Password Generator", icon: "🔑" },
@@ -85,7 +87,7 @@ export function Layout() {
         </div>
         <nav className="nav">
           {SECTIONS.map((s) => {
-            const items = s.items.filter((i) => !i.perm || can(i.perm));
+            const items = s.items.filter((i) => !i.perm || (Array.isArray(i.perm) ? i.perm.some(can) : can(i.perm)));
             if (!items.length) return null;
             return (
               <div key={s.title}>

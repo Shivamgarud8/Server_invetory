@@ -353,14 +353,36 @@ This procedure was tested end to end. Every stored password decrypted correctly 
 
 ## 9b. Upgrading
 
+**Back up first.** Then update the code and restart. Migrations run automatically when the backend starts.
+
 ```bash
 cd ~/DevOps/Server_invetory
-git checkout main && git pull
-docker compose up -d --build        # migrations run automatically; the new scheduler container starts too
-docker compose ps                   # backend, frontend, scheduler (+ server-db)
+./scripts/backup.sh                       # database dump into BACKUP_DIR (keep it until you are happy)
+git fetch origin
+git checkout staging && git pull          # 3.0.0 is on the staging branch; use main once it is merged
+grep APP_VERSION .env                     # if it says 2.1.0, change it to 3.0.0 (or delete the line)
+docker compose up -d --build              # builds 3.0.0 images, runs migrations, restarts the 3 containers
+docker compose ps                         # backend, frontend, scheduler (+ server-db): all "Up"
+docker compose logs --tail=50 tagid-portal-backend   # look for "Running upgrade … -> 0005" and no errors
+curl -s http://localhost:${BACKEND_PORT:-8090}/api/health
 ```
 
-Your data, users and `.env` are kept. **v2.1.0** adds the clients, domains, architecture, password-history, report and backup tables (migration `0002`). Existing built-in roles automatically receive the new permissions; custom roles keep what you gave them.
+Your data, users and `.env` are kept. Existing built-in roles automatically receive the new permissions; custom roles keep what you gave them.
+
+- **v2.1.0** adds the clients, domains, architecture, password-history, report and backup tables (migration `0002`).
+- **v3.0.0** adds multi-role servers, client ↔ server links, databases and Nginx routes (`0003`); SSL / uptime
+  monitoring and Prometheus / Grafana / Uptime Kuma settings (`0004`); release groups, deployment groups and
+  deployment requests (`0005`); the **Manager** role; and the black / white / grey theme.
+
+**Going back** (only if something is wrong):
+
+```bash
+docker compose exec tagid-portal-backend alembic downgrade 0002   # removes only the 3.0.0 tables/columns
+git checkout <previous commit or tag>                             # e.g. git checkout 41bf709
+APP_VERSION=2.1.0 docker compose up -d --build
+```
+
+If anything else goes wrong, restore the dump you made first: `./scripts/restore.sh <file>.dump`.
 
 ## 10. Troubleshooting
 

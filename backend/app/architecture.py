@@ -25,8 +25,8 @@ from .models import (
 from .routers.common import scope
 
 SVC_W, SVC_H, GAP, ROW_MAX = 170, 56, 14, 5
-SVC_ORDER = {"proxy": 0, "ui": 1, "api": 2, "worker": 3, "cache": 4, "queue": 5, "storage": 6, "database": 7,
-             "monitoring": 8, "other": 9}
+SVC_ORDER = {"proxy": 0, "ui": 1, "client_app": 1, "api": 2, "worker": 3, "migration": 3, "cache": 4, "queue": 5,
+             "storage": 6, "database": 7, "monitoring": 8, "other": 9}
 EDGE_ROLES = {"proxy", "web", "frontend"}
 DATA_ROLES = {"database", "cache", "storage"}
 

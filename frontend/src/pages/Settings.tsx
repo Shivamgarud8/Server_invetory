@@ -17,7 +17,7 @@ export function SettingsPage() {
       <div className="grid grid-3">
         <LookupCard<Environment> kind="environments" title="Environments" blank={{ name: "", color: "#64748b", sort_order: 100, is_production: false }}
           render={(e) => <><span className="badge env" style={{ background: e.color }}>{e.name}</span>{e.is_production && <span className="badge danger">production</span>}<span className="small muted">order {e.sort_order}</span></>} />
-        <LookupCard<Tag> kind="tags" title="Tags" blank={{ name: "", color: "#6366f1" }}
+        <LookupCard<Tag> kind="tags" title="Tags" blank={{ name: "", color: "#52525b" }}
           render={(t) => <span className="badge tag" style={{ color: t.color, borderColor: t.color }}>{t.name}</span>} />
         <LookupCard<CredentialType> kind="credential-types" title="Credential types" blank={{ name: "", default_port: null }}
           render={(t) => <><b>{t.name}</b>{t.default_port && <span className="small muted mono">:{t.default_port}</span>}</>} />

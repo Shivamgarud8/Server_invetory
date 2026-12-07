@@ -40,12 +40,33 @@ def _dep_out(d: ApplicationVersion) -> DeploymentOut:
     return o
 
 
-def _history(db: Session, d: ApplicationVersion, old: str | None, new: str, who: str, notes: str | None) -> None:
+def _history(db: Session, d: ApplicationVersion, old: str | None, new: str, who: str, notes: str | None,
+             source: str = "manual", request_id: int | None = None) -> None:
     db.add(VersionHistory(
         application_version_id=d.id, application_name=d.application.name, component=d.component,
         server_name=d.server.name if d.server else None, environment_name=d.environment.name,
-        old_version=old, new_version=new, changed_by=who, notes=notes,
+        client_name=d.client.name if d.client else None, image=d.image, github_url=d.github_url,
+        old_version=old, new_version=new, changed_by=who, notes=notes, source=source, deployment_request_id=request_id,
     ))
+
+
+def apply_version(db: Session, d: ApplicationVersion, new: str, who: str, *, user_id: int | None = None,
+                  notes: str | None = None, image: str | None = None, github_url: str | None = None,
+                  deployed_at: datetime | None = None, source: str = "manual", request_id: int | None = None) -> str:
+    """Record a new running version on an instance: the old one becomes previous_version and a history row is kept.
+    Used by manual updates and by deployment requests marked as deployed (the only two ways a version changes)."""
+    old = d.current_version
+    d.previous_version = old
+    d.current_version = new
+    d.deployed_at = deployed_at or datetime.now(timezone.utc)
+    if image is not None:
+        d.image = image or None
+    if github_url is not None:
+        d.github_url = github_url or None
+    if user_id is not None:
+        d.updated_by_id = user_id
+    _history(db, d, old, new, who, notes, source, request_id)
+    return old
 
 
 def _get_dep(db: Session, p: Principal, dep_id: int) -> ApplicationVersion:
@@ -177,11 +198,11 @@ def export_deployments(
     deps = list(db.scalars(_dep_query(p, q, environment_id, application_id, server_id)).unique())
     audit(db, request, "VERSIONS_EXPORTED", p.user, details={"count": len(deps)})
     db.commit()
-    header = ["Application", "Component", "Client", "Container", "Server", "Environment", "Current Version",
-              "Previous Version", "Image", "Deployed", "Updated By", "Notes"]
-    rows = [[d.application.name, d.component, d.client.name if d.client else None, d.container_name,
+    header = ["Application", "Component", "Kind", "Client", "Container", "Server", "Environment", "Current Version",
+              "Previous Version", "Image", "GitHub Release", "Deployed", "Updated By", "Notes"]
+    rows = [[d.application.name, d.component, d.service_type, d.client.name if d.client else None, d.container_name,
              d.server.name if d.server else None, d.environment.name,
-             d.current_version, d.previous_version, d.image, d.deployed_at.isoformat(),
+             d.current_version, d.previous_version, d.image, d.github_url, d.deployed_at.isoformat(),
              d.updated_by.username if d.updated_by else None, d.notes] for d in deps]
     return csv_response("versions", header, rows)
 
@@ -225,11 +246,8 @@ def edit_deployment(dep_id: int, body: DeploymentIn, request: Request, db: Sessi
     d.client_id = body.client_id
     d.container_name = body.container_name
     d.domain_id = body.domain_id
+    d.github_url = body.github_url
     d.updated_by_id = p.user.id
-    if body.current_version != old_version:
-        d.previous_version = old_version
-        d.current_version = body.current_version
-        d.deployed_at = body.deployed_at or datetime.now(timezone.utc)
     try:
         db.flush()
     except IntegrityError:
@@ -237,7 +255,7 @@ def edit_deployment(dep_id: int, body: DeploymentIn, request: Request, db: Sessi
         raise HTTPException(status.HTTP_409_CONFLICT, "Another record already tracks this component there")
     db.refresh(d)
     if body.current_version != old_version:
-        _history(db, d, old_version, d.current_version, p.user.username, body.notes)
+        apply_version(db, d, body.current_version, p.user.username, notes=body.notes, deployed_at=body.deployed_at)
     audit(db, request, "VERSION_UPDATED", p.user, entity_type="deployment", entity_id=d.id, entity_label=_label(d),
           details={"from": old_version, "to": d.current_version})
     db.commit()
@@ -250,16 +268,10 @@ def update_version(dep_id: int, body: VersionUpdateIn, request: Request, db: Ses
     new = body.new_version.strip()
     if new == d.current_version:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "That is already the current version")
-    old = d.current_version
-    d.previous_version = old
-    d.current_version = new
-    d.deployed_at = body.deployed_at or datetime.now(timezone.utc)
-    if body.image is not None:
-        d.image = body.image or None
     if body.notes:
         d.notes = body.notes
-    d.updated_by_id = p.user.id
-    _history(db, d, old, new, p.user.username, body.notes)
+    old = apply_version(db, d, new, p.user.username, user_id=p.user.id, notes=body.notes, image=body.image,
+                        github_url=body.github_url, deployed_at=body.deployed_at)
     audit(db, request, "VERSION_UPDATED", p.user, entity_type="deployment", entity_id=d.id, entity_label=_label(d),
           details={"from": old, "to": new})
     db.commit()

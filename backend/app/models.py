@@ -3,6 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     Date,
     DateTime,
@@ -562,6 +563,7 @@ class ApplicationVersion(Base):
     container_name: Mapped[str | None] = mapped_column(String(128))
     domain_id: Mapped[int | None] = mapped_column(ForeignKey("domains.id", ondelete="SET NULL"), index=True)
     deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    github_url: Mapped[str | None] = mapped_column(String(512))  # GitHub release of the current version
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts()
@@ -615,6 +617,13 @@ class VersionHistory(Base):
     changed_by: Mapped[str | None] = mapped_column(String(64))
     changed_at: Mapped[datetime] = _ts()
     notes: Mapped[str | None] = mapped_column(Text)
+    client_name: Mapped[str | None] = mapped_column(String(128))
+    image: Mapped[str | None] = mapped_column(String(255))
+    github_url: Mapped[str | None] = mapped_column(String(512))
+    source: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual")  # manual | deployment
+    deployment_request_id: Mapped[int | None] = mapped_column(
+        ForeignKey("deployment_requests.id", ondelete="SET NULL"), index=True
+    )
 
 
 class ServiceDependency(Base):
@@ -638,6 +647,113 @@ class ArchitectureLayout(Base):
     layout: Mapped[dict] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = _ts_upd()
     updated_by: Mapped[str | None] = mapped_column(String(64))
+
+
+# ---------------------------------------------------------------- release & deployment groups, requests
+
+
+class TargetGroup(Base):
+    """A named set of servers and/or clients. kind=release: their versions must match (release consistency);
+    kind=deployment: the saved targets a deployment request starts from. Membership never copies servers/clients."""
+
+    __tablename__ = "target_groups"
+    __table_args__ = (UniqueConstraint("kind", "name", name="uq_target_groups_kind_name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # release | deployment
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str | None] = mapped_column(Text)
+    color: Mapped[str] = mapped_column(String(16), default="#6b7280")
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts_upd()
+
+    environment: Mapped[Environment | None] = relationship(lazy="joined")
+    members: Mapped[list["TargetGroupMember"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", order_by="TargetGroupMember.sort_order"
+    )
+
+
+class TargetGroupMember(Base):
+    """server only = everything on that server; client only = that client everywhere; both = that client there."""
+
+    __tablename__ = "target_group_members"
+    __table_args__ = (
+        UniqueConstraint("group_id", "server_id", "client_id", name="uq_target_group_member",
+                         postgresql_nulls_not_distinct=True),
+        CheckConstraint("server_id IS NOT NULL OR client_id IS NOT NULL", name="ck_target_group_member_target"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("target_groups.id", ondelete="CASCADE"), index=True)
+    server_id: Mapped[int | None] = mapped_column(ForeignKey("servers.id", ondelete="CASCADE"), index=True)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str | None] = mapped_column(String(128))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+    server: Mapped["Server | None"] = relationship(lazy="joined")
+    client: Mapped[Client | None] = relationship(lazy="joined")
+
+    @property
+    def display(self) -> str:
+        if self.label:
+            return self.label
+        parts = [x.name for x in (self.client, self.server) if x is not None]
+        return " @ ".join(parts)
+
+
+deployment_request_targets = Table(
+    "deployment_request_targets", Base.metadata,
+    Column("request_id", ForeignKey("deployment_requests.id", ondelete="CASCADE"), primary_key=True),
+    Column("instance_id", ForeignKey("application_versions.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class DeploymentRequest(Base):
+    __tablename__ = "deployment_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # submitted ⇄ changes_requested → approved | rejected | cancelled; approved → deployed | failed (marked by a person)
+    status: Mapped[str] = mapped_column(String(20), default="submitted", index=True)
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="SET NULL"), index=True)
+    application_name: Mapped[str] = mapped_column(String(128))  # snapshot: the request outlives the application
+    component: Mapped[str | None] = mapped_column(String(128))
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"), index=True)
+    environment_id: Mapped[int] = mapped_column(ForeignKey("environments.id"), index=True)
+    release_group_id: Mapped[int | None] = mapped_column(ForeignKey("target_groups.id", ondelete="SET NULL"))
+    deployment_group_id: Mapped[int | None] = mapped_column(ForeignKey("target_groups.id", ondelete="SET NULL"))
+    current_version: Mapped[str | None] = mapped_column(String(64))
+    requested_version: Mapped[str] = mapped_column(String(64))
+    github_release_url: Mapped[str | None] = mapped_column(String(512))
+    image_tag: Mapped[str | None] = mapped_column(String(255))
+    notes: Mapped[str | None] = mapped_column(Text)
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    requested_by_name: Mapped[str] = mapped_column(String(64))
+    reviewed_by_name: Mapped[str | None] = mapped_column(String(64))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts_upd()
+
+    application: Mapped[Application | None] = relationship(lazy="joined")
+    client: Mapped[Client | None] = relationship(lazy="joined")
+    environment: Mapped[Environment] = relationship(lazy="joined")
+    release_group: Mapped[TargetGroup | None] = relationship(lazy="joined", foreign_keys=[release_group_id])
+    deployment_group: Mapped[TargetGroup | None] = relationship(lazy="joined", foreign_keys=[deployment_group_id])
+    targets: Mapped[list[ApplicationVersion]] = relationship(
+        secondary=deployment_request_targets, lazy="selectin", order_by=ApplicationVersion.id
+    )
+    comments: Mapped[list["DeploymentComment"]] = relationship(
+        lazy="select", cascade="all, delete-orphan", order_by="DeploymentComment.id"
+    )
+
+
+class DeploymentComment(Base):
+    """Conversation and history of a request: kind=comment (typed by a person) or event (status change, edit)."""
+
+    __tablename__ = "deployment_comments"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("deployment_requests.id", ondelete="CASCADE"), index=True)
+    author: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16), default="comment")
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
 
 
 # ---------------------------------------------------------------- settings, reports, backups

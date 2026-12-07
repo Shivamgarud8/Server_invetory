@@ -5,11 +5,13 @@ Baseline: `main` @ `41bf709` ("Release 2.1.0"). Spec: `docs/SPEC.md` (§ numbers
 ## Decisions
 Confirmed 2026-12-05:
 - [x] **Version.** The repo is already at 2.1.0, so this upgrade ships as **3.0.0** (the spec says 2.0.0).
-- [x] **Roles (§15).** Rename built-in *Super Admin → Owner* (same permissions, no alias). Add *Manager*.
+- [x] **Roles (§15).** Rename built-in *Super Admin → Owner* (same permissions, no alias) — **deferred** (2026-12-07). Add *Manager* — done in 3.0.0.
       Keep Admin and Developer. Keep DevOps, Auditor and Viewer.
 - [x] **Naming.** The existing `/api/deployments` (= `application_versions`, "what runs where") stays.
       The UI calls it "Installed versions". The new §12 workflow is `deployment_requests` at `/api/deploy-requests`.
-- [x] **Executor (§12).** Runs through GitHub Actions `workflow_dispatch` plus a signed callback.
+- [x] ~~**Executor (§12).** Runs through GitHub Actions `workflow_dispatch` plus a signed callback.~~
+      **Changed 2026-12-07:** the portal records deployments, it does not run them (also the PRD non-goal
+      "observes and validates; it does not deploy"). After approval a person marks the request deployed or failed.
       The portal never runs SSH commands.
 
 Accepted 2026-12-05 ("do all"):
@@ -143,13 +145,15 @@ commits `.env`, logs and results files; nothing from them was copied.
 - History is pruned daily (uptime 90 days, SSL 365 days; both configurable).
 - New permissions `monitoring.view / check / manage`; existing endpoints keep their old permission codes.
 
-### Phase 5: Versions & deployments (§11, §12, §13)
-- [ ] Release groups (clients + servers), component kinds, GitHub link, status, notes; manual edit + history
-- [ ] Group consistency: green if all same, yellow on mismatch; never compare across groups
-- [ ] Deployment groups (one-time setup); requests auto-fill targets from a group
-- [ ] Request form (§12 fields), developer "my requests", admin edit, comments, approve/reject/request changes, history
-- [ ] Deploy: fetch GitHub release → show proposed version → confirm → dispatch → logs via callback
-- [ ] Version records updated **only** on success; previous kept in history
+### Phase 5: Versions & deployments (§11, §12, §13) ✅ (simplified 2026-12-07)
+- [x] Release groups (clients and/or servers as members), GitHub release link on instances and history, notes; manual edit + history
+- [x] Group consistency: green if all same, yellow on mismatch; never compare across groups (`/api/groups/{id}/consistency`)
+- [x] Deployment groups (one-time setup); requests resolve targets from a group, client, server and/or part, with a live preview
+- [x] Request form, "my requests", edit (requester or reviewer), comments, approve / reject / send back, activity history
+- [x] Mark **deployed** (all targets get the version via `apply_version`, history source = deployment) or **failed** (no change)
+- [x] Version records change **only** when marked deployed; previous version kept in history
+- [x] Manager role (view + review + mark result); backup/restore includes groups and the new history fields
+- Dropped on purpose: GitHub Actions dispatch, callback, run logs, polling (no executor; see Decisions)
 
 ### Phase 6: Access, audit, email, SSH, settings (§14–§18)
 - [ ] Owner/Manager roles, teams (users in many teams), client + module scoping in `deps.py`
@@ -159,7 +163,7 @@ commits `.env`, logs and results files; nothing from them was copied.
 - [ ] Central Settings with the 16 §18 sections (reuse existing pages as sections)
 
 ### Phase 7: Dashboard & UI (§10, §19, §20)
-- [ ] White/grey/black theme, black sidebar, green/yellow/red/grey status tokens (dark theme kept)
+- [x] White/grey/black theme, black sidebar, green/yellow/red/grey status tokens (dark theme kept) — 3.0.0
 - [ ] Collapsible sidebar, §19 navigation order, global search (`/api/search`), notification panel
 - [ ] Server-side sort/filter/pagination on large lists; modals + confirm dialogs on destructive actions
 - [ ] Dashboard: §20 cards, graphs, release-group consistency, activity, requests, alerts; filters env/client/group; 1h/6h/24h/7d/30d
@@ -168,6 +172,22 @@ commits `.env`, logs and results files; nothing from them was copied.
 ### Phase 8: Testing & release (§22, §23)
 - [ ] Global API rate limit; validation review; error handling review
 - [ ] Regression, API, permission, deploy-workflow and security tests
-- [ ] Migrations: upgrade → downgrade → upgrade on a copy of real-shaped data
+- [ ] Migrations: upgrade → downgrade → upgrade on a copy of real-shaped data (done on test data for 0003–0005)
 - [ ] Performance check (lists with 1k+ rows, dashboard queries)
-- [ ] Backup/restore round-trip with new tables; README/INSTALL; bump to 3.0.0
+- [x] Backup/restore round-trip with new tables; README/INSTALL; bump to 3.0.0
+
+
+## 5. Release 3.0.0 scope (2026-12-07)
+Priority now: easy features and a clear UI. Heavy backend hardening and security work is **later** (a future
+"max/ultra" plan). 3.0.0 ships Phases 1–5 plus the black/white/grey theme. Phase 6 and the rest of Phases 7–8 stay open.
+
+## 6. Later (ideas from the DevOps Control Plane PRD)
+Not in 3.0.0. Kept here so nothing is lost.
+- Read-only agent on servers that reports facts (OS, containers, ports, disks) instead of typing them in.
+- Drift checks: what the agent sees vs what the inventory says.
+- Policy checks with waivers: environment isolation, public database ports, certificate expiring, disk pressure,
+  credential rotation overdue, no backup declared.
+- Credential metadata only (owner, rotation due), secrets stay in a vault.
+- Prometheus HTTP service discovery fed from the inventory; Alertmanager webhook → incidents.
+- Maintenance windows and checklists; incidents with root-cause notes.
+- The PRD's non-goals match ours: no own dashboards (link to Grafana), no alert routing, no deploying, no Kubernetes.

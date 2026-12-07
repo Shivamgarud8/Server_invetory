@@ -71,7 +71,7 @@ export function ClientForm({ initial, onClose, onSaved }: { initial: Client | nu
   const [f, setF] = useState({
     name: initial?.name || "", code: initial?.code || "", description: initial?.description || "",
     environment_id: initial?.environment ? String(initial.environment.id) : "",
-    architecture_type: initial?.architecture_type || "three_tier", color: initial?.color || "#6366f1",
+    architecture_type: initial?.architecture_type || "three_tier", color: initial?.color || "#52525b",
     contact: initial?.contact || "", notes: initial?.notes || "", runbook: initial?.runbook || "",
     backup_policy: initial?.backup_policy || "", recovery_plan: initial?.recovery_plan || "", grafana_url: initial?.grafana_url || "",
   });

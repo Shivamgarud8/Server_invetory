@@ -560,7 +560,9 @@ class ApplicationOut(ORM):
     deployment_count: int = 0
 
 
-SERVICE_TYPES = r"^(ui|api|worker|database|cache|queue|storage|proxy|monitoring|other)$"
+# Also the version streams of §11: ui = frontend, api = backend, worker, client_app, migration (DB migration version);
+# the Docker image version is the instance's `image` tag.
+SERVICE_TYPES = r"^(ui|api|worker|client_app|migration|database|cache|queue|storage|proxy|monitoring|other)$"
 
 
 class DeploymentIn(BaseModel):
@@ -578,16 +580,21 @@ class DeploymentIn(BaseModel):
     container_name: str | None = Field(default=None, max_length=128)
     domain_id: int | None = None
     deployed_at: datetime | None = None
+    github_url: str | None = Field(default=None, max_length=512)
     notes: str | None = None
 
     _b = field_validator("image", "notes", "protocol", "health_url", "container_name", mode="before")(_blank_to_none)
+    _u = field_validator("github_url", mode="before")(_http_url)
 
 
 class VersionUpdateIn(BaseModel):
     new_version: str = Field(min_length=1, max_length=64)
     deployed_at: datetime | None = None
     image: str | None = None
+    github_url: str | None = Field(default=None, max_length=512)
     notes: str | None = None
+
+    _u = field_validator("github_url", mode="before")(_http_url)
 
 
 class DeploymentOut(ORM):
@@ -609,6 +616,7 @@ class DeploymentOut(ORM):
     client: ClientBrief | None
     container_name: str | None
     domain_id: int | None
+    github_url: str | None = None
 
 
 class HistoryOut(ORM):
@@ -623,6 +631,11 @@ class HistoryOut(ORM):
     changed_by: str | None
     changed_at: datetime
     notes: str | None
+    client_name: str | None = None
+    image: str | None = None
+    github_url: str | None = None
+    source: str = "manual"
+    deployment_request_id: int | None = None
 
 
 class DependencyIn(BaseModel):
@@ -809,6 +822,173 @@ class IntegrationIn(BaseModel):
         if info.data.get("enabled") and not v:
             raise ValueError("A URL is required to enable this integration")
         return v.rstrip("/")
+
+
+# ---------------------------------------------------------------- release / deployment groups, requests
+
+GROUP_KINDS = r"^(release|deployment)$"
+
+
+class GroupMemberIn(BaseModel):
+    server_id: int | None = None
+    client_id: int | None = None
+    label: str | None = Field(default=None, max_length=128)
+
+    _b = field_validator("label", mode="before")(_blank_to_none)
+
+
+class TargetGroupIn(BaseModel):
+    kind: str = Field(pattern=GROUP_KINDS)
+    name: str = Field(min_length=1, max_length=128)
+    description: str | None = None
+    color: str = Field(default="#6b7280", pattern=r"^#[0-9a-fA-F]{6}$")
+    environment_id: int | None = None
+    members: list[GroupMemberIn] = []
+
+    _b = field_validator("description", mode="before")(_blank_to_none)
+
+    @field_validator("members")
+    @classmethod
+    def _members(cls, v: list[GroupMemberIn]) -> list[GroupMemberIn]:
+        seen = set()
+        for m in v:
+            if m.server_id is None and m.client_id is None:
+                raise ValueError("Each member needs a server, a client or both")
+            if (m.server_id, m.client_id) in seen:
+                raise ValueError("A member is listed twice")
+            seen.add((m.server_id, m.client_id))
+        return v
+
+
+class GroupMemberOut(ORM):
+    id: int
+    server: ServerBrief | None
+    client: ClientBrief | None
+    label: str | None
+    display: str
+
+
+class TargetGroupOut(ORM):
+    id: int
+    kind: str
+    name: str
+    description: str | None
+    color: str
+    environment: EnvironmentOut | None
+    members: list[GroupMemberOut]
+
+
+# The portal records deployments, it does not run them: after approval a person marks the request deployed or failed.
+DEPLOY_STATUSES = ("submitted", "changes_requested", "approved", "rejected", "cancelled", "deployed", "failed")
+OPEN_STATUSES = ("submitted", "changes_requested", "approved")
+
+
+class DeployRequestIn(BaseModel):
+    application_id: int
+    component: str | None = Field(default=None, max_length=128)
+    client_id: int | None = None
+    environment_id: int
+    server_id: int | None = None  # narrows auto-selected targets to one server
+    release_group_id: int | None = None
+    deployment_group_id: int | None = None
+    target_ids: list[int] = []  # instances; empty = resolve from group / client / server
+    requested_version: str = Field(min_length=1, max_length=64)
+    github_release_url: str | None = Field(default=None, max_length=512)
+    image_tag: str | None = Field(default=None, max_length=255)
+    notes: str | None = None
+
+    _b = field_validator("component", "image_tag", "notes", mode="before")(_blank_to_none)
+    _u = field_validator("github_release_url", mode="before")(_http_url)
+
+    @field_validator("requested_version")
+    @classmethod
+    def _v(cls, v: str) -> str:
+        return v.strip()
+
+
+class ReviewIn(BaseModel):
+    action: str = Field(pattern=r"^(approve|reject|request_changes)$")
+    comment: str | None = Field(default=None, max_length=4000)
+
+
+class CommentIn(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class DeployResultIn(BaseModel):
+    """Mark an approved request as done. deployed: every target gets the version; failed: versions stay as they are."""
+    result: str = Field(pattern=r"^(deployed|failed)$")
+    notes: str | None = Field(default=None, max_length=4000)
+
+    _b = field_validator("notes", mode="before")(_blank_to_none)
+
+
+class DeployTargetOut(BaseModel):
+    id: int
+    component: str
+    client_name: str | None
+    server_name: str | None
+    current_version: str
+
+
+class DeployCommentOut(ORM):
+    id: int
+    author: str
+    kind: str
+    body: str
+    created_at: datetime
+
+
+class DeployRequestOut(BaseModel):
+    id: int
+    status: str
+    application_id: int | None
+    application_name: str
+    component: str | None
+    client: ClientBrief | None
+    environment: EnvironmentOut
+    release_group_id: int | None
+    release_group_name: str | None
+    deployment_group_id: int | None
+    deployment_group_name: str | None
+    current_version: str | None
+    requested_version: str
+    github_release_url: str | None
+    image_tag: str | None
+    notes: str | None
+    requested_by_id: int | None
+    requested_by_name: str
+    reviewed_by_name: str | None
+    reviewed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    targets: list[DeployTargetOut]
+    actions: list[str] = []  # what the signed-in user may do next: edit, comment, review, cancel, result
+    comments: list[DeployCommentOut] | None = None  # only on the detail endpoint
+
+
+class ConsistencyCell(BaseModel):
+    versions: list[str]  # distinct running versions of this column for this member ([] = not deployed there)
+
+
+class ConsistencyColumn(BaseModel):
+    application: str
+    component: str
+    state: str  # same | mismatch
+    expected: str | None  # the most common version (what the others should match)
+
+
+class ConsistencyRow(BaseModel):
+    member_id: int
+    display: str
+    cells: list[ConsistencyCell]
+
+
+class ConsistencyOut(BaseModel):
+    group_id: int
+    columns: list[ConsistencyColumn]
+    rows: list[ConsistencyRow]
+    mismatches: int
 
 
 class AuditOut(ORM):

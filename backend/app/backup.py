@@ -31,13 +31,15 @@ from .models import (
     ServerSpec,
     ServiceDependency,
     Tag,
+    TargetGroup,
+    TargetGroupMember,
     VersionHistory,
 )
 from .security import get_vault
 
 FORMAT = "tagid-inventory"
 FORMAT_VERSION = 2  # 2: server roles/clients lists, instance client/container/domain, databases, routes
-APP_VERSION = "2.1.0"
+APP_VERSION = "3.0.0"
 SNAPSHOT_KEEP = 30
 
 
@@ -188,8 +190,14 @@ def build_inventory(db: Session, *, include_secrets: bool = False) -> dict:
         "version_history": [{"application": h.application_name, "component": h.component, "server": h.server_name,
                              "environment": h.environment_name, "old_version": h.old_version,
                              "new_version": h.new_version, "changed_by": h.changed_by,
-                             "changed_at": _iso(h.changed_at), "notes": h.notes}
+                             "changed_at": _iso(h.changed_at), "notes": h.notes, "client": h.client_name,
+                             "image": h.image, "github_url": h.github_url, "source": h.source}
                             for h in db.scalars(select(VersionHistory).order_by(VersionHistory.id.desc()).limit(2000))],
+        "groups": [{"kind": g.kind, "name": g.name, "description": g.description, "color": g.color,
+                    "environment": g.environment.name if g.environment else None,
+                    "members": [{"server": m.server.name if m.server else None,
+                                 "client": m.client.name if m.client else None, "label": m.label} for m in g.members]}
+                   for g in db.scalars(select(TargetGroup).order_by(TargetGroup.kind, TargetGroup.name))],
         "change_log": [{"at": _iso(a.created_at), "user": a.username, "action": a.action, "entity": a.entity_label}
                        for a in db.scalars(select(AuditLog).where(AuditLog.action.notlike("LOGIN%"))
                                            .order_by(AuditLog.id.desc()).limit(500))],
@@ -558,6 +566,30 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
                                   server_name=h.get("server"), environment_name=h["environment"],
                                   old_version=h.get("old_version"), new_version=h["new_version"],
                                   changed_by=h.get("changed_by"), changed_at=datetime.fromisoformat(h["changed_at"]),
-                                  notes=h.get("notes")))
+                                  notes=h.get("notes"), client_name=h.get("client"), image=h.get("image"),
+                                  github_url=h.get("github_url"), source=h.get("source") or "manual"))
+
+    # Release / deployment groups: added when missing (matched by kind + name); members whose server or client
+    # is not in this inventory are skipped.
+    have_groups = {(g.kind, g.name) for g in db.scalars(select(TargetGroup))}
+    for g in data.get("groups", []):
+        if (g["kind"], g["name"]) in have_groups:
+            continue
+        e = db.scalar(select(Environment).where(Environment.name == g["environment"])) if g.get("environment") else None
+        grp = TargetGroup(kind=g["kind"], name=g["name"], description=g.get("description"),
+                          color=g.get("color") or "#6b7280", environment_id=e.id if e else None)
+        seen = set()
+        for i, m in enumerate(g.get("members", [])):
+            srv = servers.get(m["server"]) if m.get("server") else None
+            cli = clients.get(m["client"]) if m.get("client") else None
+            if (m.get("server") and srv is None) or (m.get("client") and cli is None) or (srv is None and cli is None):
+                continue
+            k = (srv.id if srv else None, cli.id if cli else None)
+            if k in seen:
+                continue
+            seen.add(k)
+            grp.members.append(TargetGroupMember(server_id=k[0], client_id=k[1], label=m.get("label"), sort_order=i))
+        db.add(grp)
+        bump("groups_restored")
     db.flush()
     return stats

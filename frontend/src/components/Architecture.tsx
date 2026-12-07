@@ -445,7 +445,7 @@ function Editor({ clientId, clientName }: { clientId?: number; clientName: strin
     const label = window.prompt(kind === "note" ? "Note title" : "Box label (e.g. Cloudflare, Load balancer, External API)", kind === "note" ? "Note" : "");
     if (label === null) return;
     const text = window.prompt("Description (optional)", "") ?? "";
-    setNodes((ns) => [...ns, { id: `c:${Date.now()}`, type: "custom", position: c, style: { width: 190, height: kind === "note" ? 90 : 70 }, data: { kind, label: label || "Box", text, color: "#6366f1" } }]);
+    setNodes((ns) => [...ns, { id: `c:${Date.now()}`, type: "custom", position: c, style: { width: 190, height: kind === "note" ? 90 : 70 }, data: { kind, label: label || "Box", text, color: "#52525b" } }]);
     setDirty(true);
   };
 
