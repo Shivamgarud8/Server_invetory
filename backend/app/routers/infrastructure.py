@@ -59,6 +59,39 @@ def _instance(db: Session, p: Principal, instance_id: int | None) -> Application
     return i
 
 
+# ---------------------------------------------------------------- environment scoping (same rules as the lists)
+
+
+def _db_scope(p: Principal, stmt):
+    """Databases are visible when their server's environment is."""
+    env_ids = p.env_ids()
+    if env_ids is None:
+        return stmt
+    return stmt.join(Server, Database.server_id == Server.id).where(Server.environment_id.in_(env_ids or {-1}))
+
+
+def _domain_scope(p: Principal, stmt):
+    """Domains are visible when they have no environment or one of the user's environments."""
+    env_ids = p.env_ids()
+    if env_ids is None:
+        return stmt
+    return stmt.where(Domain.environment_id.is_(None) | Domain.environment_id.in_(env_ids or {-1}))
+
+
+def _domain_visible(p: Principal, d: Domain) -> bool:
+    return d.environment_id is None or p.can_env(d.environment_id)
+
+
+def _route_visible(p: Principal, r: DomainRoute) -> bool:
+    """A route is visible when its upstream server and application are both in the user's environments."""
+    s, i = r.upstream_server, r.upstream_instance
+    return (s is None or p.can_env(s.environment_id)) and (i is None or p.can_env(i.environment_id))
+
+
+def _server_name(p: Principal, s: Server | None) -> str | None:
+    return s.name if s and p.can_env(s.environment_id) else None
+
+
 # ---------------------------------------------------------------- server role types
 
 
@@ -166,11 +199,13 @@ def client_infrastructure(client_id: int, db: Session = Depends(get_db),
     instances = list(db.scalars(scope(select(ApplicationVersion), ApplicationVersion.environment_id, env_ids)
                                 .where(ApplicationVersion.client_id == c.id)).unique())
     inst_ids = [i.id for i in instances] or [-1]
-    dbs = list(db.scalars(select(Database).where(or_(
+    dbs = list(db.scalars(_db_scope(p, select(Database)).where(or_(
         Database.client_id == c.id,
         Database.id.in_(select(Database.id).join(Database.connections).where(ApplicationVersion.id.in_(inst_ids))),
     ))).unique())
-    domains = list(db.scalars(select(Domain).where(Domain.client_id == c.id).order_by(Domain.name)).unique())
+    domains = list(db.scalars(_domain_scope(p, select(Domain)).where(Domain.client_id == c.id)
+                              .order_by(Domain.name)).unique())
+    routes = {d.id: [r for r in d.routes if _route_visible(p, r)] for d in domains}
     linked = set(db.scalars(select(ClientServer.server_id).where(ClientServer.client_id == c.id)))
 
     why: dict[int, set[str]] = {sid: {"linked"} for sid in linked}
@@ -182,7 +217,7 @@ def client_infrastructure(client_id: int, db: Session = Depends(get_db),
     for d in domains:
         if d.server_id:
             why.setdefault(d.server_id, set()).add("nginx")
-        for r in d.routes:
+        for r in routes[d.id]:
             if r.upstream_server_id:
                 why.setdefault(r.upstream_server_id, set()).add("upstream")
     servers = [s for s in db.scalars(select(Server).where(Server.id.in_(list(why) or [-1]))).unique()
@@ -213,25 +248,18 @@ def client_infrastructure(client_id: int, db: Session = Depends(get_db),
         "databases": [{
             "id": d.id, "name": d.name, "engine": d.engine, "port": d.port, "server": d.server.name,
             "server_id": d.server_id, "owned": d.client_id == c.id,
-            "used_by": [f"{i.application.name} / {i.component}" for i in d.connections],
+            "used_by": [f"{i.application.name} / {i.component}" for i in d.connections if p.can_env(i.environment_id)],
         } for d in sorted(dbs, key=lambda x: x.name)],
         "domains": [{
-            "id": d.id, "name": d.name, "entry_server": d.server.name if d.server else None,
+            "id": d.id, "name": d.name, "entry_server": _server_name(p, d.server),
             "ssl_expires_at": d.ssl_expires_at, "health_status": d.health_status,
             "routes": [{"path": r.path, "upstream": r.upstream_instance_label or (r.upstream_server.name if r.upstream_server else None),
-                        "port": r.upstream_port} for r in d.routes],
+                        "port": r.upstream_port} for r in routes[d.id]],
         } for d in domains],
     }
 
 
 # ---------------------------------------------------------------- databases
-
-
-def _db_scope(p: Principal, stmt):
-    env_ids = p.env_ids()
-    if env_ids is None:
-        return stmt
-    return stmt.join(Server, Database.server_id == Server.id).where(Server.environment_id.in_(env_ids or {-1}))
 
 
 def _db_snapshot(d: Database) -> dict:
@@ -319,6 +347,20 @@ def _route_out(r: DomainRoute) -> RouteOut:
     return RouteOut.model_validate(r)
 
 
+def _get_domain(db: Session, p: Principal, domain_id: int) -> Domain:
+    d = db.get(Domain, domain_id)
+    if not d or not _domain_visible(p, d):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Domain not found")
+    return d
+
+
+def _get_route(db: Session, p: Principal, route_id: int) -> DomainRoute:
+    r = db.get(DomainRoute, route_id)
+    if not r or not _domain_visible(p, r.domain) or not _route_visible(p, r):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Route not found")
+    return r
+
+
 def _apply_route(db: Session, p: Principal, r: DomainRoute, body: RouteIn) -> None:
     if body.upstream_server_id is None and body.upstream_instance_id is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose an upstream server or application")
@@ -334,9 +376,7 @@ def _apply_route(db: Session, p: Principal, r: DomainRoute, body: RouteIn) -> No
 @router.post("/domains/{domain_id}/routes", response_model=RouteOut, status_code=201)
 def create_route(domain_id: int, body: RouteIn, request: Request, db: Session = Depends(get_db),
                  p: Principal = Depends(require("clients.update"))):
-    d = db.get(Domain, domain_id)
-    if not d:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Domain not found")
+    d = _get_domain(db, p, domain_id)
     r = DomainRoute(domain_id=d.id)
     _apply_route(db, p, r, body)
     db.add(r)
@@ -352,9 +392,7 @@ def create_route(domain_id: int, body: RouteIn, request: Request, db: Session = 
 @router.put("/domain-routes/{route_id}", response_model=RouteOut)
 def update_route(route_id: int, body: RouteIn, request: Request, db: Session = Depends(get_db),
                  p: Principal = Depends(require("clients.update"))):
-    r = db.get(DomainRoute, route_id)
-    if not r:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Route not found")
+    r = _get_route(db, p, route_id)
     before = {"path": r.path, "server": r.upstream_server_id, "instance": r.upstream_instance_id, "port": r.upstream_port}
     _apply_route(db, p, r, body)
     db.flush()
@@ -369,9 +407,7 @@ def update_route(route_id: int, body: RouteIn, request: Request, db: Session = D
 @router.delete("/domain-routes/{route_id}", status_code=204)
 def delete_route(route_id: int, request: Request, db: Session = Depends(get_db),
                  p: Principal = Depends(require("clients.update"))):
-    r = db.get(DomainRoute, route_id)
-    if not r:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Route not found")
+    r = _get_route(db, p, route_id)
     audit(db, request, "DOMAIN_ROUTE_DELETED", p.user, entity_type="domain", entity_id=r.domain_id,
           entity_label=r.domain.name, details={"path": r.path})
     db.delete(r)
