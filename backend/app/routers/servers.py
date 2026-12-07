@@ -24,6 +24,7 @@ from ..models import (
 )
 from ..schemas import ServerIn, ServerOut
 from .common import csv_response, get_env, get_tags, like, scope
+from .infrastructure import _domain_scope, _domain_visible, _route_visible, _server_name
 
 # Preferred order when nobody marked a primary IP (same order the reachability checks use)
 PRIMARY_PREFERENCE = {"private": 0, "vpn": 1, "public": 2, "additional": 3}
@@ -172,9 +173,10 @@ def list_servers(
 def export_servers(
     request: Request, q: str | None = None, environment_id: int | None = None,
     status_: str | None = Query(None, alias="status"), server_type: str | None = None, tag_id: int | None = None,
+    client_id: int | None = None, role: str | None = None,
     db: Session = Depends(get_db), p: Principal = Depends(require("servers.view")),
 ):
-    servers = list(db.scalars(_query(p, q, environment_id, status_, server_type, tag_id)).unique())
+    servers = list(db.scalars(_query(p, q, environment_id, status_, server_type, tag_id, client_id, role)).unique())
     audit(db, request, "SERVERS_EXPORTED", p.user, details={"count": len(servers)})
     db.commit()
 
@@ -250,6 +252,12 @@ def update_server(
 @router.delete("/{server_id}", status_code=204)
 def delete_server(server_id: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(require("servers.delete"))):
     s = get_server_scoped(db, p, server_id)
+    # Database records live on their server and would be deleted with it: make the user move or delete them first
+    dbs = list(db.scalars(select(Database.name).where(Database.server_id == s.id).order_by(Database.name)))
+    if dbs:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"{s.name} still has {len(dbs)} database record(s): {', '.join(dbs)}. "
+                            "Move them to another server or delete them first.")
     audit(db, request, "SERVER_DELETED", p.user, entity_type="server", entity_id=s.id, entity_label=s.name,
           details=_snapshot(s))
     db.delete(s)
@@ -266,12 +274,14 @@ def hosted_clients(server_id: int, db: Session = Depends(get_db), p: Principal =
         (DomainRoute.upstream_server_id == s.id) |
         DomainRoute.upstream_instance_id.in_([i.id for i in instances] or [-1]))).unique())
     proxied = list(db.scalars(select(Domain).where(Domain.server_id == s.id)).unique())
-    domain_names = dict(db.execute(select(Domain.id, Domain.name).where(
+    domain_names = dict(db.execute(_domain_scope(p, select(Domain.id, Domain.name)).where(
         Domain.id.in_([i.domain_id for i in instances if i.domain_id] or [-1]))).all())
     conn = {}
     used = select(database_connections.c.database_id).where(
         database_connections.c.instance_id.in_([i.id for i in instances] or [-1]))
     for d in db.scalars(select(Database).where(Database.id.in_(used))).unique():
+        if not p.can_env(d.server.environment_id):
+            continue
         for i in d.connections:
             if i.server_id == s.id:
                 conn.setdefault(i.id, []).append({"id": d.id, "name": d.name, "server": d.server.name, "engine": d.engine})
@@ -297,11 +307,16 @@ def hosted_clients(server_id: int, db: Session = Depends(get_db), p: Principal =
             "domain": domain_names.get(i.domain_id), "databases": conn.get(i.id, [])})
     for d in dbs:
         group(d.client)["databases"].append({"id": d.id, "name": d.name, "engine": d.engine, "port": d.port,
-                                             "used_by": [x.application.name + " / " + x.component for x in d.connections]})
+                                             "used_by": [x.application.name + " / " + x.component
+                                                         for x in d.connections if p.can_env(x.environment_id)]})
     for r in routed:
+        if not _domain_visible(p, r.domain) or not _route_visible(p, r):
+            continue
         group(r.domain.client)["domains"].append({"name": r.domain.name, "path": r.path, "port": r.upstream_port,
-                                                  "via": r.domain.server.name if r.domain.server else None})
+                                                  "via": _server_name(p, r.domain.server)})
     for d in proxied:
+        if not _domain_visible(p, d):
+            continue
         group(d.client)["domains"].append({"name": d.name, "path": None, "port": None, "via": "this server (entry point)"})
     out = sorted(groups.values(), key=lambda g: (g["client"] is None, (g["client"] or {}).get("name", "").lower()))
     return {"server": {"id": s.id, "name": s.name, "roles": s.roles, "shared": s.shared, "primary_ip": s.primary_ip},

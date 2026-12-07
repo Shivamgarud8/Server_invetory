@@ -30,6 +30,7 @@ from ..models import (
 from ..schemas import SERVICE_TYPES, ClientIn, ClientOut, DomainIn, DomainOut
 from .common import get_env, like, scope
 from ..architecture import build_graph
+from .infrastructure import _db_scope, _domain_scope, _domain_visible
 from .servers import build_networks, get_role_types
 
 router = APIRouter(prefix="/api", tags=["clients"])
@@ -64,10 +65,13 @@ def _client_out(db: Session, p: Principal, c: Client) -> ClientOut:
         ApplicationVersion.client_id == c.id)
     o.service_count = db.scalar(select(func.count()).select_from(inst.subquery())) or 0
     o.applications = sorted(set(db.scalars(
-        select(Application.name).join(ApplicationVersion, ApplicationVersion.application_id == Application.id)
+        scope(select(Application.name).join(ApplicationVersion, ApplicationVersion.application_id == Application.id),
+              ApplicationVersion.environment_id, p.env_ids())
         .where(ApplicationVersion.client_id == c.id))))
-    o.database_count = db.scalar(select(func.count()).select_from(Database).where(Database.client_id == c.id)) or 0
-    o.domain_count = db.scalar(select(func.count()).select_from(Domain).where(Domain.client_id == c.id)) or 0
+    dbs = _db_scope(p, select(Database.id)).where(Database.client_id == c.id)
+    o.database_count = db.scalar(select(func.count()).select_from(dbs.subquery())) or 0
+    o.domain_count = db.scalar(
+        _domain_scope(p, select(func.count()).select_from(Domain)).where(Domain.client_id == c.id)) or 0
     o.credential_count = db.scalar(
         scope(select(func.count()).select_from(Credential), Credential.environment_id, p.env_ids())
         .where(Credential.client_id == c.id)) or 0
@@ -145,10 +149,7 @@ def delete_client(client_id: int, request: Request, db: Session = Depends(get_db
 
 
 def _domain_q(p: Principal, client_id: int | None, q: str | None):
-    stmt = select(Domain).order_by(Domain.name)
-    env_ids = p.env_ids()
-    if env_ids is not None:
-        stmt = stmt.where((Domain.environment_id.is_(None)) | (Domain.environment_id.in_(env_ids or {-1})))
+    stmt = _domain_scope(p, select(Domain).order_by(Domain.name))
     if client_id:
         stmt = stmt.where(Domain.client_id == client_id)
     if q:
@@ -216,7 +217,7 @@ def create_domain(body: DomainIn, request: Request, db: Session = Depends(get_db
 def update_domain(domain_id: int, body: DomainIn, request: Request, db: Session = Depends(get_db),
                   p: Principal = Depends(require("clients.update"))):
     d = db.get(Domain, domain_id)
-    if not d:
+    if not d or not _domain_visible(p, d):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Domain not found")
     _apply_domain(db, p, d, body)
     try:
@@ -234,7 +235,7 @@ def update_domain(domain_id: int, body: DomainIn, request: Request, db: Session 
 def delete_domain(domain_id: int, request: Request, db: Session = Depends(get_db),
                   p: Principal = Depends(require("clients.delete"))):
     d = db.get(Domain, domain_id)
-    if not d:
+    if not d or not _domain_visible(p, d):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Domain not found")
     audit(db, request, "DOMAIN_DELETED", p.user, entity_type="domain", entity_id=d.id, entity_label=d.name)
     db.delete(d)
@@ -339,18 +340,64 @@ def apply_template(client_id: int, body: TemplateApplyIn, request: Request, db: 
 # ---------------------------------------------------------------- architecture
 
 FULL_LAYOUT_KEY = "architecture.full"
+DRAWN_KINDS = ("custom", "note")  # boxes and notes drawn by users; they belong to no environment
 
 
 class LayoutIn(BaseModel):
     layout: dict
 
 
+def _split_layout(layout: dict | None, visible: set[str]) -> tuple[dict, dict]:
+    """Split a saved layout into the part a user may see and the rest. `visible` = node ids of the diagram
+    generated for that user (already limited to their environments); drawn boxes and notes are seen by everyone."""
+    shown: dict = {"nodes": [], "edges": []}
+    rest: dict = {"nodes": [], "edges": []}
+    for n in (layout or {}).get("nodes") or []:
+        ok = isinstance(n, dict) and (n.get("id") in visible or (n.get("data") or {}).get("kind") in DRAWN_KINDS)
+        (shown if ok else rest)["nodes"].append(n)
+    ids = visible | {n.get("id") for n in shown["nodes"]}
+    for e in (layout or {}).get("edges") or []:
+        ok = isinstance(e, dict) and e.get("source") in ids and e.get("target") in ids
+        (shown if ok else rest)["edges"].append(e)
+    return shown, rest
+
+
+def _layout_for(p: Principal, layout: dict | None, generated: dict) -> dict | None:
+    """The saved layout without the nodes and connections of environments the user cannot see."""
+    if not layout or p.env_ids() is None:
+        return layout
+    shown, _ = _split_layout(layout, {n["id"] for n in generated["nodes"]})
+    return {**layout, **shown}
+
+
+def _layout_to_save(p: Principal, old: dict | None, new: dict, generated: dict) -> dict:
+    """Users who see every environment save the layout as sent. A user limited to some environments only changes
+    what they can see: positions, names and connections of the other environments' nodes stay as saved."""
+    if p.env_ids() is None:
+        return new
+    visible = {n["id"] for n in generated["nodes"]}
+    mine, _ = _split_layout(new, visible)
+    _, others = _split_layout(old, visible)
+    return {**(old or {}), **new, "nodes": others["nodes"] + mine["nodes"], "edges": others["edges"] + mine["edges"]}
+
+
+def _no_partial_reset(p: Principal) -> None:
+    if p.env_ids() is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Only users who can see every environment can reset this layout")
+
+
+def _layout_details(layout: dict) -> dict:
+    return {"nodes": len(layout.get("nodes") or []), "edges": len(layout.get("edges") or [])}
+
+
 @router.get("/clients/{client_id}/architecture")
 def get_architecture(client_id: int, db: Session = Depends(get_db), p: Principal = Depends(require("clients.view"))):
     c = _get_client(db, client_id)
     saved = db.get(ArchitectureLayout, c.id)
-    return {"generated": build_graph(db, p, c),
-            "saved": saved.layout if saved else None,
+    generated = build_graph(db, p, c)
+    return {"generated": generated,
+            "saved": _layout_for(p, saved.layout, generated) if saved else None,
             "saved_at": saved.updated_at if saved else None,
             "saved_by": saved.updated_by if saved else None}
 
@@ -362,11 +409,11 @@ def save_architecture(client_id: int, body: LayoutIn, request: Request, db: Sess
     if len(str(body.layout)) > 2_000_000:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Layout too large")
     row = db.get(ArchitectureLayout, c.id) or ArchitectureLayout(client_id=c.id, layout={})
-    row.layout = body.layout
+    row.layout = _layout_to_save(p, row.layout, body.layout, build_graph(db, p, c))
     row.updated_by = p.user.username
     db.merge(row)
     audit(db, request, "ARCHITECTURE_SAVED", p.user, entity_type="client", entity_id=c.id, entity_label=c.name,
-          details={"nodes": len(body.layout.get("nodes", [])), "edges": len(body.layout.get("edges", []))})
+          details=_layout_details(row.layout))
     db.commit()
     return {"ok": True}
 
@@ -375,6 +422,7 @@ def save_architecture(client_id: int, body: LayoutIn, request: Request, db: Sess
 def reset_architecture(client_id: int, request: Request, db: Session = Depends(get_db),
                        p: Principal = Depends(require("clients.update"))):
     c = _get_client(db, client_id)
+    _no_partial_reset(p)
     row = db.get(ArchitectureLayout, c.id)
     if row:
         db.delete(row)
@@ -386,8 +434,9 @@ def reset_architecture(client_id: int, request: Request, db: Session = Depends(g
 def get_full_architecture(db: Session = Depends(get_db), p: Principal = Depends(require("clients.view", "servers.view"))):
     """Complete infrastructure: every server, client instance, database, domain and route the user may see."""
     saved = db.get(AppSetting, FULL_LAYOUT_KEY)
-    return {"generated": build_graph(db, p, None),
-            "saved": saved.value.get("layout") if saved else None,
+    generated = build_graph(db, p, None)
+    return {"generated": generated,
+            "saved": _layout_for(p, saved.value.get("layout"), generated) if saved else None,
             "saved_at": saved.updated_at if saved else None,
             "saved_by": saved.value.get("updated_by") if saved else None}
 
@@ -398,10 +447,11 @@ def save_full_architecture(body: LayoutIn, request: Request, db: Session = Depen
     if len(str(body.layout)) > 4_000_000:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Layout too large")
     row = db.get(AppSetting, FULL_LAYOUT_KEY) or AppSetting(key=FULL_LAYOUT_KEY, value={})
-    row.value = {"layout": body.layout, "updated_by": p.user.username}
+    layout = _layout_to_save(p, (row.value or {}).get("layout"), body.layout, build_graph(db, p, None))
+    row.value = {"layout": layout, "updated_by": p.user.username}
     db.merge(row)
     audit(db, request, "ARCHITECTURE_SAVED", p.user, entity_type="architecture", entity_label="Full infrastructure",
-          details={"nodes": len(body.layout.get("nodes", [])), "edges": len(body.layout.get("edges", []))})
+          details=_layout_details(layout))
     db.commit()
     return {"ok": True}
 
@@ -409,6 +459,7 @@ def save_full_architecture(body: LayoutIn, request: Request, db: Session = Depen
 @router.delete("/architecture/full", status_code=204)
 def reset_full_architecture(request: Request, db: Session = Depends(get_db),
                             p: Principal = Depends(require("clients.update", "servers.view"))):
+    _no_partial_reset(p)
     row = db.get(AppSetting, FULL_LAYOUT_KEY)
     if row:
         db.delete(row)
