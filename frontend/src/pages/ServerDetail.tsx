@@ -1,3 +1,4 @@
+import { KIND_LABEL, QuickAction } from "../components/credentialKinds";
 import { ArrowLeft, FileJson } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -105,10 +106,10 @@ export function ServerDetail() {
             <div className="card-head"><h2>Credentials on this server</h2><span className="spacer" /><Link to={`/credentials`} className="small">All credentials</Link></div>
             <div className="table-wrap">
               <table className="tbl">
-                <thead><tr><th>Name</th><th>Type</th><th>Username</th><th>Port</th><th>Password</th><th>Changed</th></tr></thead>
+                <thead><tr><th>Name</th><th>Type</th><th>Username</th><th>Port</th><th>Password</th><th>Changed</th><th /></tr></thead>
                 <tbody>{creds?.map((c) => (
-                  <tr key={c.id}><td><b>{c.name}</b></td><td><span className="badge gray">{c.credential_type.name}</span></td><td className="mono">{c.username}</td><td className="mono">{c.port}</td>
-                    <td><SecretCell credentialId={c.id} hasSecret={c.has_secret} /></td><td className="small muted">{timeAgo(c.password_changed_at)}</td></tr>
+                  <tr key={c.id}><td><b>{c.name}</b></td><td><span className="badge gray">{KIND_LABEL[c.kind] || c.kind}</span></td><td className="mono">{c.username}</td><td className="mono">{c.port}</td>
+                    <td><SecretCell credentialId={c.id} hasSecret={c.has_secret} /></td><td className="small muted">{timeAgo(c.password_changed_at)}</td><td className="right"><QuickAction c={c} compact /></td></tr>
                 ))}</tbody>
               </table>
               {creds && !creds.length && <Empty>No credentials linked to this server.</Empty>}

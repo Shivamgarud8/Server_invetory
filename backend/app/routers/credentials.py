@@ -1,15 +1,21 @@
+import hashlib
 import logging
+import re
+import secrets
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..audit import audit, diff
 from ..config import get_settings
 from ..db import get_db
-from ..deps import Principal, require
-from ..models import ApplicationVersion, Client, Credential, CredentialSecretHistory, CredentialType, Server, credential_tags
+from ..deps import Principal, effective_permissions, require
+from ..models import (
+    ApplicationVersion, Client, Credential, CredentialSecretHistory, CredentialType, Server, SshConnectToken, User,
+    credential_tags,
+)
 from ..schemas import (
     CredentialIn,
     CredentialOut,
@@ -18,6 +24,9 @@ from ..schemas import (
     RevealIn,
     RevealOut,
     SetSecretIn,
+    SshRedeemIn,
+    SshRedeemOut,
+    SshTokenOut,
 )
 from ..security import VaultError, get_vault, verify_password
 from .common import csv_response, get_env, get_tags, like, scope
@@ -28,26 +37,32 @@ log = logging.getLogger("tagid.credentials")
 HISTORY_LIMIT = 5
 
 _FIELDS = [
-    "name", "credential_type_id", "category", "server_id", "client_id", "service_id", "environment_id", "host",
-    "port", "username", "url", "service", "description", "owner", "status", "expires_at", "notes",
-    "rotation_policy", "rotation_interval_days", "next_rotation_at",
+    "name", "kind", "credential_type_id", "category", "server_id", "client_id", "service_id", "environment_id", "host",
+    "port", "username", "email", "auth_method", "url", "service", "description", "owner", "status", "expires_at",
+    "notes", "rotation_policy", "rotation_interval_days", "next_rotation_at",
 ]
+# The type a new credential gets from its kind when the form does not choose one
+KIND_TYPE = {"ssh": ("SSH", 22), "access": ("Other", None), "web": ("Other", None), "link": ("Other", None)}
+SSH_TOKEN_SECONDS = 60
 
 
 def _query(p: Principal, q, environment_id, credential_type_id, status_, tag_id, server_id, expiring,
-           client_id=None, service_id=None, rotation=None):
+           client_id=None, service_id=None, rotation=None, kind=None):
     stmt = scope(select(Credential), Credential.environment_id, p.env_ids()).outerjoin(Server, Credential.server_id == Server.id)
     if q:
         t = like(q.strip())
         stmt = stmt.where(or_(
             Credential.name.ilike(t), Credential.username.ilike(t), Credential.host.ilike(t),
-            Credential.service.ilike(t), Credential.url.ilike(t), Credential.owner.ilike(t),
+            Credential.service.ilike(t), Credential.url.ilike(t), Credential.owner.ilike(t), Credential.email.ilike(t),
+            Credential.category.ilike(t),
             Credential.description.ilike(t), Server.name.ilike(t),
         ))
     if environment_id:
         stmt = stmt.where(Credential.environment_id == environment_id)
     if credential_type_id:
         stmt = stmt.where(Credential.credential_type_id == credential_type_id)
+    if kind:
+        stmt = stmt.where(Credential.kind == kind)
     if status_:
         stmt = stmt.where(Credential.status == status_)
     if server_id:
@@ -105,10 +120,29 @@ def get_credential_scoped(db: Session, p: Principal, cred_id: int) -> Credential
     return c
 
 
+def _kind_type(db: Session, kind: str) -> int:
+    name, port = KIND_TYPE[kind]
+    t = db.scalar(select(CredentialType).where(func.lower(CredentialType.name) == name.lower()))
+    if t is None:  # the admin removed it: add it back
+        t = CredentialType(name=name, default_port=port)
+        db.add(t)
+        db.flush()
+    return t.id
+
+
 def _apply(db: Session, p: Principal, c: Credential, body: CredentialIn) -> None:
     get_env(db, body.environment_id)
+    if body.credential_type_id is None:
+        # keep the type of an existing record of the same kind; otherwise the kind's default type
+        body.credential_type_id = c.credential_type_id if c.id and c.kind == body.kind else _kind_type(db, body.kind)
     if not db.get(CredentialType, body.credential_type_id):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown credential type")
+    if body.kind == "link" and body.password:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A link has no password")
+    if body.kind != "ssh":
+        body.auth_method = None
+    elif body.auth_method is None:
+        body.auth_method = "password"
     srv = None
     if body.server_id is not None:
         srv = db.get(Server, body.server_id)
@@ -184,10 +218,11 @@ def list_credentials(
     q: str | None = None, environment_id: int | None = None, credential_type_id: int | None = None,
     status_: str | None = Query(None, alias="status"), tag_id: int | None = None, server_id: int | None = None,
     client_id: int | None = None, service_id: int | None = None, rotation: str | None = None,
+    kind: str | None = Query(None, pattern=r"^(ssh|access|web|link)$"),
     expiring: bool = False, db: Session = Depends(get_db), p: Principal = Depends(require("credentials.view")),
 ):
     creds = list(db.scalars(_query(p, q, environment_id, credential_type_id, status_, tag_id, server_id, expiring,
-                                   client_id, service_id, rotation)).unique())
+                                   client_id, service_id, rotation, kind)).unique())
     counts = _history_counts(db, [c.id for c in creds])
     return [_out(c, counts) for c in creds]
 
@@ -203,11 +238,11 @@ def export_credentials(
                                    client_id)).unique())
     audit(db, request, "CREDENTIALS_EXPORTED", p.user, details={"count": len(creds)})
     db.commit()
-    header = ["Credential Name", "Client", "Type", "Category", "Environment", "Server", "Host/IP", "Port", "Username",
+    header = ["Credential Name", "Kind", "Client", "Type", "Category", "Environment", "Server", "Host/IP", "Port", "Username",
               "URL", "Service", "Owner", "Status", "Rotation", "Next Rotation", "Password Last Changed", "Expiry Date",
               "Tags", "Description", "Notes"]
     rows = [[
-        c.name, c.client.name if c.client else None, c.credential_type.name, c.category, c.environment.name,
+        c.name, c.kind, c.client.name if c.client else None, c.credential_type.name, c.category, c.environment.name,
         c.server.name if c.server else None, c.host, c.port, c.username, c.url, c.service, c.owner, c.status,
         c.rotation_policy, c.next_rotation_at.isoformat() if c.next_rotation_at else None,
         c.password_changed_at.date().isoformat() if c.password_changed_at else None,
@@ -371,3 +406,91 @@ def reveal_password(
     audit(db, request, action, p.user, entity_type="credential", entity_id=c.id, entity_label=label)
     db.commit()
     return RevealOut(password=secret)
+
+
+# ---------------------------------------------------------------- one-click SSH (local helper, tagid-ssh://)
+
+SSH_HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:%\[\]-]{0,253}$")
+SSH_USER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$")
+
+
+def _ssh_target(c: Credential) -> tuple[str, int, str]:
+    """Host, port and user for ssh; refused when a value could be read as an ssh option."""
+    host = (c.host or (c.server.primary_ip if c.server else None) or "").strip()
+    port = c.port or (c.server.ssh_port if c.server else None) or 22
+    user = (c.username or (c.server.ssh_user if c.server else None) or "").strip()
+    if not host or not user:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Add the host (or server) and the user first")
+    if not SSH_HOST.match(host) or not SSH_USER.match(user):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The host or user has characters ssh cannot use")
+    return host, int(port), user
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@router.post("/{cred_id}/ssh-token", response_model=SshTokenOut)
+def ssh_connect_token(
+    cred_id: int, request: Request, db: Session = Depends(get_db),
+    p: Principal = Depends(require("credentials.view", "credentials.view_password")),
+):
+    """A one-time token for the local SSH helper. The helper exchanges it for the login within 60 seconds;
+    the password never goes into the link, the browser or the logs."""
+    c = get_credential_scoped(db, p, cred_id)
+    if c.kind != "ssh":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only SSH credentials can connect")
+    if not c.has_secret:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No password or key is stored for this credential")
+    host, port, user = _ssh_target(c)
+    now = datetime.now(timezone.utc)
+    db.execute(delete(SshConnectToken).where(SshConnectToken.expires_at < now - timedelta(hours=1)))
+    token = secrets.token_urlsafe(32)
+    db.add(SshConnectToken(token_hash=_token_hash(token), credential_id=c.id, user_id=p.user.id,
+                           expires_at=now + timedelta(seconds=SSH_TOKEN_SECONDS)))
+    audit(db, request, "SSH_CONNECT_STARTED", p.user, entity_type="credential", entity_id=c.id,
+          entity_label=f"{user}@{host}:{port}")
+    db.commit()
+    return SshTokenOut(token=token, expires_in=SSH_TOKEN_SECONDS)
+
+
+ssh_router = APIRouter(prefix="/api/ssh-connect", tags=["credentials"])
+
+
+@ssh_router.post("/redeem", response_model=SshRedeemOut)
+def ssh_connect_redeem(body: SshRedeemIn, request: Request, db: Session = Depends(get_db)):
+    """Called by the local helper (no browser session): the token is the only key, valid once for 60 s.
+    The user who asked for it must still be active and allowed to see the password."""
+    now = datetime.now(timezone.utc)
+    t = db.scalar(select(SshConnectToken).where(SshConnectToken.token_hash == _token_hash(body.token))
+                  .with_for_update())
+    if t is None or t.used_at is not None or t.expires_at <= now:
+        audit(db, request, "SSH_CONNECT_REFUSED", None, username="ssh-helper", details={"reason": "expired or used"})
+        db.commit()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This connect link has expired. Click Connect again.")
+    t.used_at = now
+    user = db.get(User, t.user_id)
+    c = db.get(Credential, t.credential_id)
+    perms = effective_permissions(user) if user and user.is_active and not user.must_change_password else set()
+    allowed = (c is not None and {"credentials.view", "credentials.view_password"} <= perms
+               and (user.all_environments or c.environment_id in {e.id for e in user.environments}))
+    if not allowed:
+        audit(db, request, "SSH_CONNECT_REFUSED", user, details={"reason": "no access"})
+        db.commit()
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can no longer use this credential")
+    host, port, username = _ssh_target(c)
+    vault = get_vault()
+    if c.secret_provider != vault.name:
+        db.commit()
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Secret is stored in '{c.secret_provider}' provider")
+    try:
+        secret = vault.read(c.id, c.secret_enc)
+    except Exception as e:  # noqa: BLE001
+        log.error("Secret read failed for credential %s: %s", c.id, type(e).__name__)
+        db.commit()
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Unable to decrypt secret")
+    audit(db, request, "SSH_CONNECTED", user, entity_type="credential", entity_id=c.id,
+          entity_label=f"{username}@{host}:{port}")
+    db.commit()
+    return SshRedeemOut(name=c.name, host=host, port=port, username=username, auth=c.auth_method or "password",
+                        secret=secret)

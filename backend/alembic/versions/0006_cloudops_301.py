@@ -29,8 +29,39 @@ def upgrade() -> None:
     op.add_column("client_servers", sa.Column("usage", sa.String(16)))
     op.create_check_constraint("ck_client_servers_usage", "client_servers", "usage IN ('dedicated', 'shared')")
 
+    # --- Credentials: four kinds. Existing SSH-style types (port 22) become "ssh", everything else
+    # (Harbor, Docker Registry, Portainer, databases…) an "access" password; the type row is kept.
+    op.add_column("credentials", sa.Column("kind", sa.String(8), nullable=False, server_default="access"))
+    op.add_column("credentials", sa.Column("email", sa.String(255)))
+    op.add_column("credentials", sa.Column("auth_method", sa.String(16)))  # ssh: password | key
+    op.create_check_constraint("ck_credentials_kind", "credentials", "kind IN ('ssh', 'access', 'web', 'link')")
+    op.execute("""
+        UPDATE credentials c SET kind = 'ssh', auth_method = 'password'
+        FROM credential_types t
+        WHERE t.id = c.credential_type_id AND (t.default_port = 22 OR lower(t.name) IN ('ssh', 'root', 'server user'))
+    """)
+    op.create_index("ix_credentials_kind", "credentials", ["kind"])
+
+    # One-time tokens for the local SSH helper (tagid-ssh://): stored hashed, valid 60 s, used once
+    op.create_table(
+        "ssh_connect_tokens",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("token_hash", sa.String(64), nullable=False, unique=True),
+        sa.Column("credential_id", sa.Integer(), sa.ForeignKey("credentials.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("created_at", TS, nullable=False, server_default=sa.func.now()),
+        sa.Column("expires_at", TS, nullable=False),
+        sa.Column("used_at", TS),
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("ssh_connect_tokens")
+    op.drop_index("ix_credentials_kind", table_name="credentials")
+    op.drop_constraint("ck_credentials_kind", "credentials", type_="check")
+    op.drop_column("credentials", "auth_method")
+    op.drop_column("credentials", "email")
+    op.drop_column("credentials", "kind")
     op.drop_constraint("ck_client_servers_usage", "client_servers", type_="check")
     op.drop_column("client_servers", "usage")
     op.drop_column("servers", "role_details")

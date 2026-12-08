@@ -128,7 +128,7 @@ function DomainForm({ initial, draft, clientId, onClose, onSaved }: { initial: D
       <form id="df" className="form-grid" onSubmit={submit}>
         <Field label="Domain" required full>
           <div className="row" style={{ gap: 6 }}>
-            <div className="seg" role="group" aria-label="Protocol">
+            <div className="seg mono" role="group" aria-label="Protocol">
               {(["https", "http"] as const).map((x) => <button key={x} type="button" aria-pressed={f.scheme === x} className={f.scheme === x ? "on" : ""} onClick={() => set("scheme", x)}>{x}://</button>)}
             </div>
             <input required className="mono" value={f.name} onChange={(e) => set("name", e.target.value.replace(/^https?:\/\//i, "").replace(/\/+$/, ""))} placeholder="shop.snitch.com" />

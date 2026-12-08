@@ -83,6 +83,11 @@ export interface Server {
 export interface Credential {
   id: number;
   name: string;
+  /** ssh | access | web | link (3.0.1) */
+  kind: "ssh" | "access" | "web" | "link";
+  email: string | null;
+  /** ssh only: password | key */
+  auth_method: "password" | "key" | null;
   credential_type: CredentialType;
   category: string | null;
   server: { id: number; name: string } | null;

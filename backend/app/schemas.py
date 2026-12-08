@@ -490,9 +490,16 @@ class ServerOut(ORM):
 # ---------------------------------------------------------------- credentials
 
 
+CREDENTIAL_KINDS = ("ssh", "access", "web", "link")
+
+
 class CredentialIn(BaseModel):
     name: str = Field(min_length=1, max_length=160)
-    credential_type_id: int
+    # ssh | access | web | link (3.0.1). The type is set from the kind when left out.
+    kind: str = Field(default="access", pattern=r"^(ssh|access|web|link)$")
+    credential_type_id: int | None = None
+    email: str | None = Field(default=None, max_length=255)
+    auth_method: str | None = Field(default=None, pattern=r"^(password|key)$")
     category: str | None = None
     server_id: int | None = None
     client_id: int | None = None
@@ -506,7 +513,7 @@ class CredentialIn(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     # None on update = keep the existing password
-    password: str | None = Field(default=None, max_length=4096)
+    password: str | None = Field(default=None, max_length=16384)  # a password, or a private key for SSH
     url: str | None = None
     service: str | None = None
     description: str | None = None
@@ -517,8 +524,18 @@ class CredentialIn(BaseModel):
     tag_ids: list[int] = []
 
     _b = field_validator(
-        "category", "host", "username", "url", "service", "description", "owner", "notes", mode="before"
+        "category", "host", "username", "url", "service", "description", "owner", "notes", "email", mode="before"
     )(_blank_to_none)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str | None) -> str | None:
+        # Older records may have no scheme ("portainer.local:9443"); any scheme given must be http or https
+        if v and "://" in v and not v.lower().startswith(("http://", "https://")):
+            raise ValueError("The URL must start with http:// or https://")
+        if v and v.lower().startswith(("javascript:", "data:", "vbscript:")):
+            raise ValueError("The URL must start with http:// or https://")
+        return v
 
 
 class ServiceBrief(BaseModel):
@@ -529,6 +546,9 @@ class ServiceBrief(BaseModel):
 class CredentialOut(ORM):
     id: int
     name: str
+    kind: str
+    email: str | None = None
+    auth_method: str | None = None
     credential_type: CredentialTypeOut
     category: str | None
     server: ServerBrief | None
@@ -570,8 +590,26 @@ class RevealOut(BaseModel):
     password: str
 
 
+class SshTokenOut(BaseModel):
+    token: str
+    expires_in: int
+
+
+class SshRedeemIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class SshRedeemOut(BaseModel):
+    name: str
+    host: str
+    port: int
+    username: str
+    auth: str  # password | key
+    secret: str
+
+
 class SetSecretIn(BaseModel):
-    password: str = Field(min_length=1, max_length=4096)
+    password: str = Field(min_length=1, max_length=16384)
     reason: str = Field(min_length=1, max_length=255)
 
 

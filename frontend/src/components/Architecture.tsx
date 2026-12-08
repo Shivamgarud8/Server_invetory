@@ -1,3 +1,4 @@
+import { KIND_LABEL } from "./credentialKinds";
 import "@xyflow/react/dist/style.css";
 import {
   Background,
@@ -387,7 +388,7 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
             <table className="tbl">
               <thead><tr><th>Name</th><th>Type</th><th>Username</th><th>Port</th><th>Password</th></tr></thead>
               <tbody>{creds.map((c) => (
-                <tr key={c.id}><td><b>{c.name}</b></td><td><span className="badge gray">{c.credential_type.name}</span></td>
+                <tr key={c.id}><td><b>{c.name}</b></td><td><span className="badge gray">{KIND_LABEL[c.kind] || c.kind}</span></td>
                   <td className="mono">{c.username}</td><td className="mono">{c.port}</td><td><SecretCell credentialId={c.id} hasSecret={c.has_secret} /></td></tr>
               ))}</tbody>
             </table>

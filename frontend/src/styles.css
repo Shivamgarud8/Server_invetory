@@ -363,7 +363,8 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .draft-list li .grow { flex: 1; min-width: 0; }
 /* Two- or three-way toggle (e.g. https:// | http://) */
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex: none; }
-.seg button { border: 0; background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-family: var(--mono); font-size: 12.5px; cursor: pointer; transition: background 150ms var(--ease), color 150ms var(--ease); }
+.seg button { border: 0; background: transparent; color: var(--muted); padding: 6px 12px; font: inherit; font-size: 13.5px; cursor: pointer; transition: background 150ms var(--ease), color 150ms var(--ease); }
+.seg.mono button { font-family: var(--mono); font-size: 12.5px; padding: 6px 10px; }
 .seg button + button { border-left: 1px solid var(--border); }
 .seg button.on { background: var(--text); color: var(--panel); }
 details.more { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; }
@@ -388,3 +389,8 @@ details.more > .form-grid { padding-bottom: 12px; }
 .tbl.compact td, .tbl.compact th { padding: 4px 6px; }
 .tbl.compact input, .tbl.compact select { padding: 4px 6px; }
 select.sm { padding: 3px 6px; font-size: 12.5px; }
+/* credentials */
+.cred-group + .cred-group { border-top: 1px solid var(--border); }
+.cred-group-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px 6px; }
+.seg.kinds button { font-family: var(--font); font-size: 13.5px; padding: 8px 14px; display: inline-flex; align-items: center; gap: 6px; }
+.code-box { white-space: pre-wrap; word-break: break-all; background: var(--panel-2); padding: 10px; border-radius: 8px; margin: 0; flex: 1; }

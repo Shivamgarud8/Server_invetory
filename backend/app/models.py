@@ -475,6 +475,10 @@ class Credential(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160), index=True)
     credential_type_id: Mapped[int] = mapped_column(ForeignKey("credential_types.id"))
+    # ssh | access (a named password: Harbor, Portainer…) | web (a website login) | link (no secret)
+    kind: Mapped[str] = mapped_column(String(8), default="access", server_default="access", index=True)
+    email: Mapped[str | None] = mapped_column(String(255))
+    auth_method: Mapped[str | None] = mapped_column(String(16))  # ssh only: password | key (the key is the secret)
     category: Mapped[str | None] = mapped_column(String(64))
     server_id: Mapped[int | None] = mapped_column(ForeignKey("servers.id", ondelete="SET NULL"), index=True)
     client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"), index=True)
@@ -507,12 +511,27 @@ class Credential(Base):
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts_upd()
 
+    __table_args__ = (CheckConstraint("kind IN ('ssh', 'access', 'web', 'link')", name="ck_credentials_kind"),)
+
     credential_type: Mapped[CredentialType] = relationship(lazy="joined")
     client: Mapped[Client | None] = relationship(lazy="joined")
     linked_service: Mapped["ApplicationVersion | None"] = relationship(lazy="joined", foreign_keys=[service_id])
     environment: Mapped[Environment] = relationship(lazy="joined")
     server: Mapped[Server | None] = relationship(lazy="joined")
     tags: Mapped[list[Tag]] = relationship(secondary=credential_tags, lazy="selectin")
+
+
+class SshConnectToken(Base):
+    """One-time token the local SSH helper exchanges for the login details (60 s, single use, hashed)."""
+
+    __tablename__ = "ssh_connect_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    credential_id: Mapped[int] = mapped_column(ForeignKey("credentials.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CredentialSecretHistory(Base):

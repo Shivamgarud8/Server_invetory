@@ -121,9 +121,11 @@ DEFAULT_ENVIRONMENTS = [
 ]
 
 DEFAULT_CREDENTIAL_TYPES = [
-    ("SSH", 22), ("Root", 22), ("Server User", 22), ("Portainer", 9443), ("Harbor", 443),
+    # Since 3.0.1 the form picks a kind (SSH / Access Password / Web Login / Link) and names the service itself;
+    # these types only label records (new ones get "SSH" or "Other").
+    ("SSH", 22), ("Root", 22), ("Server User", 22), ("Portainer", 9443),
     ("PostgreSQL", 5432), ("Redis", 6379), ("RabbitMQ", 15672), ("MinIO", 9001), ("Application", None),
-    ("API", None), ("Database", None), ("Docker Registry", 443), ("Nginx", 443), ("Other", None),
+    ("API", None), ("Database", None), ("Nginx", 443), ("Other", None),
 ]
 
 DEFAULT_TAGS = [

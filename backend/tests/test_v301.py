@@ -137,3 +137,79 @@ def test_usage_override_endpoint(admin, two_clients):
     r = admin.put(f"/api/clients/{a}/servers/{sid}", json={"usage": None})
     assert r.json()["usage"] is None and r.json()["shared"] is True  # automatic: two clients
     assert admin.put(f"/api/clients/{a}/servers/{sid}", json={"usage": "half"}).status_code == 422
+
+
+# ---------------------------------------------------------------- F. credentials
+
+
+def test_credential_kinds(admin, env_id):
+    r = admin.post("/api/credentials", json={"name": "Harbor", "kind": "access", "environment_id": env_id,
+                                             "username": "robot", "email": "ops@example.com", "password": "S3cret!x",
+                                             "url": "https://harbor.example.com"})
+    assert r.status_code == 201, r.text
+    a = r.json()
+    assert a["kind"] == "access" and a["credential_type"]["name"] == "Other" and a["email"] == "ops@example.com"
+    assert "password" not in a and "secret" not in str(a).lower().replace("has_secret", "").replace("secret_provider", "")
+    r = admin.post("/api/credentials", json={"name": "Portainer link", "kind": "link", "environment_id": env_id,
+                                             "url": "https://portainer.example.com", "category": "Monitoring"})
+    assert r.status_code == 201 and r.json()["has_secret"] is False
+    assert admin.post("/api/credentials", json={"name": "bad", "kind": "link", "environment_id": env_id,
+                                                "password": "x"}).status_code == 400
+    assert admin.post("/api/credentials", json={"name": "bad", "kind": "web", "environment_id": env_id,
+                                                "url": "javascript:alert(1)"}).status_code == 422
+    kinds = {c["name"]: c["kind"] for c in admin.get("/api/credentials", params={"kind": "link"}).json()}
+    assert kinds == {"Portainer link": "link"}
+
+
+@pytest.fixture(scope="module")
+def ssh_cred(admin, env_id):
+    r = admin.post("/api/credentials", json={"name": "db-01 ubuntu", "kind": "ssh", "environment_id": env_id,
+                                             "host": "10.20.0.31", "port": 2222, "username": "ubuntu",
+                                             "password": "Pa55word!ssh"})
+    assert r.status_code == 201, r.text
+    assert r.json()["auth_method"] == "password" and r.json()["credential_type"]["name"] == "SSH"
+    return r.json()["id"]
+
+
+def test_ssh_token_is_one_time_and_never_holds_the_password(admin, ssh_cred):
+    r = admin.post(f"/api/credentials/{ssh_cred}/ssh-token")
+    assert r.status_code == 200, r.text
+    token = r.json()["token"]
+    assert "Pa55word" not in r.text and r.json()["expires_in"] == 60
+    helper = TestClient(app, headers=H)  # no session cookie: the token is the only key
+    r = helper.post("/api/ssh-connect/redeem", json={"token": token})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"name": "db-01 ubuntu", "host": "10.20.0.31", "port": 2222, "username": "ubuntu",
+                        "auth": "password", "secret": "Pa55word!ssh"}
+    assert helper.post("/api/ssh-connect/redeem", json={"token": token}).status_code == 404  # used once
+    with engine.begin() as c:
+        stored = c.execute(text("SELECT token_hash FROM ssh_connect_tokens")).scalars().all()
+    assert token not in stored
+    actions = [e["action"] for e in admin.get("/api/audit-logs", params={"page_size": 20}).json()["items"]]
+    assert "SSH_CONNECT_STARTED" in actions and "SSH_CONNECTED" in actions and "SSH_CONNECT_REFUSED" in actions
+
+
+def test_ssh_token_expires(admin, ssh_cred):
+    token = admin.post(f"/api/credentials/{ssh_cred}/ssh-token").json()["token"]
+    with engine.begin() as c:
+        c.execute(text("UPDATE ssh_connect_tokens SET expires_at = now() - interval '1 second' WHERE used_at IS NULL"))
+    assert TestClient(app, headers=H).post("/api/ssh-connect/redeem", json={"token": token}).status_code == 404
+
+
+def test_ssh_token_refuses_option_like_host(admin, env_id):
+    cid = admin.post("/api/credentials", json={"name": "evil", "kind": "ssh", "environment_id": env_id,
+                                               "host": "-oProxyCommand=touch /tmp/x", "username": "root",
+                                               "password": "x"}).json()["id"]
+    r = admin.post(f"/api/credentials/{cid}/ssh-token")
+    assert r.status_code == 400 and "ssh cannot use" in r.json()["detail"]
+
+
+def test_ssh_token_needs_view_password(admin, ssh_cred):
+    auth_router._attempts.clear()
+    pw = "S0me!Passw0rd#x"
+    admin.post("/api/users", json={"username": "viewer301", "full_name": "v", "password": pw, "role_ids": [],
+                                   "overrides": [{"code": "credentials.view", "granted": True}], "all_environments": True})
+    c = TestClient(app, headers=H)
+    c.post("/api/auth/login", json={"username": "viewer301", "password": pw})
+    c.post("/api/auth/change-password", json={"current_password": pw, "new_password": "An0ther!Passw0rd#"})
+    assert c.post(f"/api/credentials/{ssh_cred}/ssh-token").status_code == 403

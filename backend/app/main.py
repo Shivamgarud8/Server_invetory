@@ -114,3 +114,4 @@ def health():
 for r in (auth, users, lookups, clients, infrastructure, servers, credentials, versions, dashboard, audit_logs, importer,
           backup, reports, monitoring, releases):
     app.include_router(r.router)
+app.include_router(credentials.ssh_router)

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TagID SSH helper
+Comment=Opens SSH sessions from the TagID CloudOps portal in a new terminal
+Exec=@BIN@/tagid-ssh %u
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/tagid-ssh;

@@ -6,7 +6,7 @@ import { Field, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { invalidateLookups, useLoad } from "../lib/hooks";
-import type { CredentialType, Environment, ServerRoleType, Tag } from "../lib/types";
+import type { Environment, ServerRoleType, Tag } from "../lib/types";
 import { MonitoringSettings } from "./SettingsMonitoring";
 
 type Kind = "environments" | "tags" | "credential-types" | "server-roles";
@@ -21,8 +21,6 @@ export function SettingsPage() {
           render={(e) => <><span className="badge env" style={{ background: e.color }}>{e.name}</span>{e.is_production && <span className="badge danger">production</span>}<span className="small muted">order {e.sort_order}</span></>} />
         <LookupCard<Tag> kind="tags" title="Tags" blank={{ name: "", color: "#52525b" }}
           render={(t) => <span className="badge tag" style={{ color: t.color, borderColor: t.color }}>{t.name}</span>} />
-        <LookupCard<CredentialType> kind="credential-types" title="Credential types" blank={{ name: "", default_port: null }}
-          render={(t) => <><b>{t.name}</b>{t.default_port && <span className="small muted mono">:{t.default_port}</span>}</>} />
         <LookupCard<ServerRoleType> kind="server-roles" title="Server roles" blank={{ code: "", name: "", sort_order: 200, is_system: false }}
           render={(r) => <><b>{r.name}</b><span className="small muted mono">{r.code}</span>{r.is_system && <span className="badge gray">built-in</span>}</>} />
       </div>

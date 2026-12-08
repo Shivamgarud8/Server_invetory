@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""TagID CloudOps SSH helper (Ubuntu, gnome-terminal).
+
+The portal's Connect button opens  tagid-ssh://connect?api=<portal>&t=<one-time token>.
+This helper opens a new terminal, exchanges the token (valid once, for 60 seconds) for the login at the
+portal, and starts ssh. The password is passed to sshpass through the SSHPASS environment variable and a
+private key through a temporary 0600 file that is deleted afterwards. Nothing secret is written to the
+terminal, to logs or to the command line.
+
+Only portals listed in ~/.config/tagid-ssh/config (allowed_portal=...) are contacted, so a link on another
+website cannot make this helper connect anywhere.
+"""
+import json
+import os
+import re
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "tagid-ssh", "config")
+HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:%\[\]-]{0,253}$")
+USER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$")
+TOKEN = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
+
+
+def read_config() -> dict:
+    conf = {"allowed_portal": [], "ca_file": ""}
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = (x.strip() for x in line.split("=", 1))
+                if k == "allowed_portal":
+                    conf["allowed_portal"].append(v.rstrip("/"))
+                elif k == "ca_file":
+                    conf["ca_file"] = v
+    except FileNotFoundError:
+        pass
+    return conf
+
+
+def parse_link(link: str) -> tuple[str, str]:
+    u = urllib.parse.urlsplit(link)
+    if u.scheme != "tagid-ssh" or u.netloc != "connect":
+        raise SystemExit("Not a tagid-ssh://connect link")
+    q = urllib.parse.parse_qs(u.query)
+    api = (q.get("api") or [""])[0].rstrip("/")
+    token = (q.get("t") or [""])[0]
+    p = urllib.parse.urlsplit(api)
+    if p.scheme not in ("http", "https") or not p.netloc or p.path not in ("", "/") or p.query or p.fragment:
+        raise SystemExit("The link has no valid portal address")
+    if not TOKEN.match(token):
+        raise SystemExit("The link has no valid token")
+    return api, token
+
+
+def fail(msg: str) -> None:
+    print(f"\n  tagid-ssh: {msg}\n")
+    try:
+        input("  Press Enter to close this window… ")
+    except EOFError:
+        pass
+    sys.exit(1)
+
+
+def redeem(api: str, token: str, conf: dict) -> dict:
+    ctx = ssl.create_default_context(cafile=conf["ca_file"] or None) if api.startswith("https://") else None
+    req = urllib.request.Request(
+        api + "/api/ssh-connect/redeem", data=json.dumps({"token": token}).encode(), method="POST",
+        headers={"Content-Type": "application/json", "X-Requested-With": "TagIDPortal", "User-Agent": "tagid-ssh"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.load(e).get("detail")
+        except Exception:  # noqa: BLE001
+            detail = None
+        fail(detail or f"The portal answered {e.code}")
+    except (urllib.error.URLError, OSError) as e:
+        fail(f"Cannot reach the portal: {getattr(e, 'reason', e)}")
+    return {}
+
+
+def run(link: str) -> None:
+    """Inside the new terminal: get the login and start ssh."""
+    conf = read_config()
+    api, token = parse_link(link)
+    if api not in conf["allowed_portal"]:
+        fail(f"{api} is not in {CONFIG}. Run install.sh with this portal address first.")
+    d = redeem(api, token, conf)
+    host, user, port = str(d.get("host", "")), str(d.get("username", "")), int(d.get("port") or 22)
+    if not HOST.match(host) or not USER.match(user) or not 0 < port < 65536:
+        fail("The portal sent a host or user that ssh cannot use")
+    print(f"  {d.get('name', '')}: ssh {user}@{host} -p {port}\n")
+    base = ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-p", str(port)]
+    if d.get("auth") == "key":
+        fd, path = tempfile.mkstemp(prefix="tagid-ssh-", dir=os.environ.get("XDG_RUNTIME_DIR") or None)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(d["secret"].rstrip("\n") + "\n")
+            d["secret"] = ""
+            code = subprocess.call(base + ["-i", path, "-o", "IdentitiesOnly=yes", "--", f"{user}@{host}"])
+        finally:
+            os.unlink(path)
+    else:
+        if not shutil.which("sshpass"):
+            fail("sshpass is not installed. Run: sudo apt install sshpass")
+        env = dict(os.environ, SSHPASS=d.pop("secret"))
+        code = subprocess.call(["sshpass", "-e"] + base + ["--", f"{user}@{host}"], env=env)
+        del env
+    if code not in (0, 130):
+        fail(f"ssh ended with code {code}")
+
+
+def open_terminal(link: str) -> None:
+    """Called by the browser: check the link, then open a new gnome-terminal window that runs it."""
+    parse_link(link)
+    me = os.path.abspath(__file__)
+    term = shutil.which("gnome-terminal")
+    if not term:
+        raise SystemExit("gnome-terminal is not installed")
+    subprocess.Popen([term, "--title=TagID SSH", "--", sys.executable, me, "--run", link],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--run":
+        run(args[1])
+    elif len(args) == 1 and args[0].startswith("tagid-ssh:"):
+        open_terminal(args[0])
+    else:
+        print(__doc__)
+        print("Usage: tagid-ssh 'tagid-ssh://connect?api=…&t=…'")
+        sys.exit(2)
