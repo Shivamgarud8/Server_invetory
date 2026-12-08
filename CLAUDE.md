@@ -1,6 +1,7 @@
 # TagID CloudOps (formerly TagID Infra Manager) — Agent Guide
 
-3.0.0 = Phases 1–5 + grey theme; Phases 6–8 are open. Spec: `docs/SPEC.md` (§1–§24). Plan + checklist: `docs/PLAN.md`. Do one phase per session.
+3.0.0 = Phases 1–5 + grey theme. 3.0.1 = UI clean-up (icons, safe forms with drafts, servers by role, template
+wizard, credential kinds + SSH helper, Monitoring tabs). Phases 6–8 are open. Spec: `docs/SPEC.md` (§1–§24). Plan + checklist: `docs/PLAN.md`. Do one phase per session.
 
 ## Stack
 - Backend: Python 3.12, FastAPI 0.115, SQLAlchemy 2.0 (sync, `Session`), Alembic, psycopg 3, Pydantic 2, httpx
@@ -25,13 +26,15 @@ backend/app/
   architecture.py  relation-based diagram graph
   scheduler.py     worker loop (advisory lock): email reports, checks, daily snapshots
   reports.py backup.py config.py db.py preflight.py secrets_init.py netutil.py
-backend/alembic/versions/   0001 … 0005 (each has downgrade(); 0003's downgrade keeps application_versions.client_id
+backend/alembic/versions/   0001 … 0006 (each has downgrade(); 0003's downgrade keeps application_versions.client_id
                             so instances keep their client and upgrade can run again)
 backend/tests/              end-to-end pytest against a real PostgreSQL; test_v3_fix_upgrade.py runs 0002 ↔ head
                             in its own scratch database (needs CREATEDB)
 frontend/src/  main.tsx (routes + Guard perm) · components/Layout.tsx (sidebar) · pages/*.tsx · lib/api.ts, types.ts, auth.tsx
                components/monitoring.tsx (badges, links) · TimeChart.tsx (recharts, lazy-loaded)
+               components/form.tsx (FormModal: Save / Save as Draft / Cancel, drafts in localStorage without secrets)
 scripts/       init-env.sh, backup.sh, restore.sh, setup-db.sh
+               tagid-ssh/ (one-click SSH helper for the user's own PC; redeems a one-time token)
 ```
 
 ## Commands

@@ -175,11 +175,14 @@ commits `.env`, logs and results files; nothing from them was copied.
 - [ ] Audit: module, old/new, related server/client/deployment; filters; still read-only
 - [ ] Notification rules for the 10 §17 events, multiple recipients, delivery log; TLS/SSL option; Gmail "16 chars, no spaces" hint + strip spaces
 - [ ] SSH profiles, one-click `ssh://` link, connection status (TCP check), `ssh.connect` permission, audited
+      (3.0.1: one-click **Connect** through the local `tagid-ssh://` helper with a one-time token, audited; it uses
+      credentials.view + view_password, no separate `ssh.connect` yet)
 - [ ] Central Settings with the 16 §18 sections (reuse existing pages as sections)
 
 ### Phase 7: Dashboard & UI (§10, §19, §20)
 - [x] White/grey/black theme, black sidebar, green/yellow/red/grey status tokens (dark theme kept) — 3.0.0
 - [ ] Collapsible sidebar, §19 navigation order, global search (`/api/search`), notification panel
+      (3.0.1: collapsible sidebar, lucide icons instead of emoji, Times New Roman, safe forms with drafts)
 - [ ] Server-side sort/filter/pagination on large lists; modals + confirm dialogs on destructive actions
 - [ ] Dashboard: §20 cards, graphs, release-group consistency, activity, requests, alerts; filters env/client/group; 1h/6h/24h/7d/30d
 - [ ] §10 graphs + client-wise reports
@@ -207,3 +210,35 @@ Not in 3.0.0. Kept here so nothing is lost.
 - Prometheus HTTP service discovery fed from the inventory; Alertmanager webhook → incidents.
 - Maintenance windows and checklists; incidents with root-cause notes.
 - The PRD's non-goals match ours: no own dashboards (link to Grafana), no alert routing, no deploying, no Kubernetes.
+
+## 7. Release 3.0.1 scope (2026-12-08)
+UI clean-up and easier forms; no heavy security work. One migration (`0006`), reversible, nothing removed.
+- [x] A. Look and feel: lucide SVG icons instead of emoji, short animations (150–200 ms), Times New Roman everywhere
+- [x] B. Forms never close on an outside click or Esc; Save / Save as Draft / Cancel; drafts in the browser (no
+      secrets); warning before leaving with unsaved changes
+- [x] C. Servers: Clients column and Owner field removed from the list and form; role sections (Nginx, Frontend,
+      API / Worker, Database, Redis) shown only for the chosen roles; extra storage (GB) instead of disk usage %;
+      the detail page keeps name, IPs, environment, roles, size, status and tags
+- [x] D. Client page: contact, operations, runbook, backup policy, Grafana URL, recovery plan and notes hidden
+      (kept in the database)
+- [x] E. Template wizard: 2-tier / 3-tier titles, many servers per tier, pick saved servers by name or IP,
+      register a new server in a pop-up, Nginx dedicated / shared badge with override, no duplicate servers
+- [x] F. Credentials: kinds SSH, Access Password, Web Login, Link (Harbor and Docker Registry types no longer
+      seeded); Connect through the local SSH helper; Open + copy password; every reveal and copy audited
+- [x] G. Domains choose http or https; monitors are numbered when unnamed; Monitoring tabs (Monitors, Incidents,
+      SSL Certificates, Settings); signal icon by the latest real check; one page per monitor
+- [x] H. Backup and Recovery integration added below as a future phase
+
+## 8. Future phase: Backup and Recovery integration (not built yet)
+Goal: show for every server and client how it is backed up and how to recover it, and whether the last backup and
+the last restore test are recent. The portal records and checks; it does not run backups.
+- Show the backup tool, schedule, retention, target and last successful run per server; flag missing or old backups
+  on the dashboard and in reports.
+- Recovery runbook per client (steps, contacts, recovery time and point objectives) and the date of the last
+  restore test.
+- Read results from existing tools (e.g. a backup tool's API or Prometheus metrics), never by running commands.
+
+Room already left in the data model (3.0.1 hides these fields from the forms but keeps, exports and restores them):
+`servers.backup_policy`, `servers.recovery_instructions`, `clients.backup_policy`, `clients.recovery_plan`,
+`clients.runbook`. The phase would add its own table (for example `backup_jobs`: server, client, tool, schedule,
+retention, target, last run, status, last restore test) linked to servers and clients, in a new migration.

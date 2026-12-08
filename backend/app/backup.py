@@ -39,7 +39,7 @@ from .security import get_vault
 
 FORMAT = "tagid-inventory"
 FORMAT_VERSION = 2  # 2: server roles/clients lists, instance client/container/domain, databases, routes
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.0.1"
 SNAPSHOT_KEEP = 30
 
 

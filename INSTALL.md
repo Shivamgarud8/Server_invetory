@@ -100,7 +100,7 @@ With the default **server-db** there is nothing else to fill in, so go straight 
 | `APP_NAME` | `TagID Infra Manager` | Footer and browser title |
 | `APP_ENV` | `production` | `development` enables `/api/docs` |
 | `APP_WORKERS` | `2` | Backend worker processes |
-| `APP_VERSION` | `1.5.0` | Docker image tag |
+| `APP_VERSION` | `3.0.1` | Docker image tag |
 | `TZ` | `Asia/Kolkata` | Time zone |
 | `DEFAULT_THEME` | `system` | `light`, `dark` or `system`. Each user can change it |
 
@@ -365,12 +365,12 @@ bash -c '. scripts/_env.sh && pg "$DB_USER" "$DB_PASSWORD" psql -d "$DB_NAME" -A
 ```bash
 cd ~/DevOps/Server_invetory
 ./scripts/backup.sh                       # database dump into BACKUP_DIR (keep it until you are happy)
-git fetch origin
-git checkout staging && git pull          # 3.0.0 is on the staging branch; use main once it is merged
-grep APP_VERSION .env                     # if it says 2.1.0, change it to 3.0.0 (or delete the line)
-docker compose up -d --build              # builds 3.0.0 images, runs migrations, restarts the 3 containers
+git fetch origin --tags
+git checkout staging && git pull          # 3.0.1 is on the staging branch (tag v3.0.1); use main once it is merged
+grep APP_VERSION .env                     # if it says an older version, change it to 3.0.1 (or delete the line)
+docker compose up -d --build              # builds 3.0.1 images, runs migrations, restarts the 3 containers
 docker compose ps                         # backend, frontend, scheduler (+ server-db): all "Up"
-docker compose logs --tail=50 tagid-portal-backend   # look for "Running upgrade … -> 0005" and no errors
+docker compose logs --tail=50 tagid-portal-backend   # look for "Running upgrade … -> 0006" and no errors
 curl -s http://localhost:${BACKEND_PORT:-8090}/api/health
 ```
 
@@ -384,16 +384,37 @@ IPs of type *network* or *management* become *additional*; the old type is kept 
 - **v3.0.0** adds multi-role servers, client ↔ server links, databases and Nginx routes (`0003`); SSL / uptime
   monitoring and Prometheus / Grafana / Uptime Kuma settings (`0004`); release groups, deployment groups and
   deployment requests (`0005`); the **Manager** role; and the black / white / grey theme.
+- **v3.0.1** (`0006`) adds role details and extra storage on servers, the Nginx dedicated / shared choice per client,
+  credential kinds (SSH, Access Password, Web Login, Link) with email and SSH login method, one-time tokens for the
+  SSH helper, and the protocol and monitor name of each domain. Credentials of an SSH-style type become *SSH* and the
+  rest *Access Password*; existing domains are numbered *Domain 1, 2, …* (oldest first) and stay on https. Nothing is
+  removed: fields no longer shown in the forms (OS, Docker, owner, backup and recovery notes, client contact and
+  runbook…) stay in the database and in backups.
+
+### Going back to 3.0.0 (only if something is wrong)
+
+```bash
+docker compose stop tagid-portal-scheduler tagid-portal-backend
+docker compose run --rm --no-deps --entrypoint alembic tagid-portal-backend downgrade 0005   # undo 0006
+git checkout v3.0.0
+sed -i 's/^APP_VERSION=.*/APP_VERSION=3.0.0/' .env
+docker compose up -d --build
+docker compose exec tagid-portal-backend alembic current      # must say 0005
+```
+
+The downgrade loses only what 3.0.1 added: server role details and extra storage, the Nginx dedicated / shared
+choice, the kind, email and SSH login method of credentials (their type, e.g. *SSH* or *Other*, stays), unused SSH
+tokens, and each domain's protocol and monitor name (3.0.0 checks every domain over https).
 
 ### Going back to 2.1.0 (only if something is wrong)
 
-Run these in the project folder, in this order. Step 2 uses the 3.0.0 image, so do it **before** step 3.
+Run these in the project folder, in this order. Step 2 uses the current 3.x image, so do it **before** step 3.
 
 ```bash
-# 1. stop everything that writes to the database (a running 3.0.0 backend would upgrade it again)
+# 1. stop everything that writes to the database (a running 3.x backend would upgrade it again)
 docker compose stop tagid-portal-scheduler tagid-portal-backend
 
-# 2. undo the 3.0.0 migrations (0005 → 0002). Works even when the backend keeps restarting.
+# 2. undo the 3.x migrations (0006 or 0005 → 0002). Works even when the backend keeps restarting.
 docker compose run --rm --no-deps --entrypoint alembic tagid-portal-backend downgrade 0002
 
 # 3. the 2.1.0 code and image tag (the sed does nothing if the line is missing; 2.1.0 is then the default)
@@ -481,3 +502,21 @@ git push                # password prompt = a GitHub Personal Access Token, or u
 On a server you only pull: `git pull && docker compose up -d --build`.
 
 > When copying the project folder by hand, use `cp -a` (or `rsync -a`). A plain `cp -r dir/*` skips hidden files like `.gitignore` and `.env.example`.
+
+---
+
+## 12. One-click SSH helper (optional, on your own PC)
+
+The **Connect** button on an SSH credential opens a new terminal on your Ubuntu desktop (gnome-terminal) and logs
+in automatically. It needs a small helper on **your PC** (nothing is installed on servers):
+
+```bash
+sudo apt install sshpass                         # for password logins
+cd Server_invetory/scripts/tagid-ssh             # from your copy of the repository
+./install.sh https://your-portal-address         # the address you open the portal with
+```
+
+The first click on **Connect** asks whether the browser may open "TagID SSH helper": allow it. The helper only
+accepts the portal addresses you installed it for, and logs in with a one-time token (60 s, single use), so the
+password never appears in a link, a log or the page. Remove it with `./uninstall.sh`. Details:
+[scripts/tagid-ssh/README.md](scripts/tagid-ssh/README.md).
