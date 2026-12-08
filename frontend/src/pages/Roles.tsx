@@ -1,7 +1,8 @@
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { Fragment, useState } from "react";
 import { PageHead } from "../components/Layout";
-import { Field, Modal, useUi } from "../components/ui";
+import { FormModal } from "../components/form";
+import { Field, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
@@ -77,7 +78,7 @@ function RoleForm({ initial, perms, onClose, onSaved }: { initial: Role | null; 
     }
   };
   return (
-    <Modal wide title={initial ? `Edit role ${initial.name}` : "New role"} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save</button></>}>
+    <FormModal wide title={initial ? `Edit role ${initial.name}` : "New role"} onClose={onClose} value={[name, desc, sel]} onSave={save}>
       <div className="form-grid">
         <Field label="Name" required><input value={name} disabled={initial?.is_system} onChange={(e) => setName(e.target.value)} /></Field>
         <Field label="Description"><input value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
@@ -97,6 +98,6 @@ function RoleForm({ initial, perms, onClose, onSaved }: { initial: Role | null; 
           </table>
         </div>
       </div>
-    </Modal>
+    </FormModal>
   );
 }

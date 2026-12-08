@@ -22,7 +22,7 @@ from ..models import (
     server_roles,
     server_tags,
 )
-from ..schemas import ServerIn, ServerOut
+from ..schemas import ROLE_DETAIL_SECTIONS, RoleDetails, ServerIn, ServerOut
 from .common import csv_response, get_env, get_tags, like, scope
 from .infrastructure import _domain_scope, _domain_visible, _route_visible, _server_name
 
@@ -131,6 +131,18 @@ def set_client_links(db: Session, s: Server, client_ids: list[int]) -> None:
     s.client_links = [keep.get(cid) or ClientServer(client_id=cid) for cid in ids]
 
 
+def role_details_for(details: RoleDetails | None, roles: list[str]) -> dict | None:
+    """Keep only the sections of the roles the server has, without empty values."""
+    if details is None:
+        return None
+    out = {}
+    for key, codes in ROLE_DETAIL_SECTIONS.items():
+        section = getattr(details, key)
+        if section is not None and any(c in roles for c in codes):
+            out[key] = section.model_dump(exclude_none=True)
+    return out or None
+
+
 def _apply(db: Session, s: Server, body: ServerIn) -> None:
     get_env(db, body.environment_id)
     if s.id is not None and s.networks:
@@ -143,8 +155,11 @@ def _apply(db: Session, s: Server, body: ServerIn) -> None:
     s.server_type = (body.server_type or "").strip()
     if s.spec is None:
         s.spec = ServerSpec()
-    for k, v in body.spec.model_dump().items():
+    # Only the sizes that were sent: older clients that do not know a field keep its stored value
+    for k, v in body.spec.model_dump(exclude_unset=True).items():
         setattr(s.spec, k, v)
+    if "role_details" in body.model_fields_set:
+        s.role_details = role_details_for(body.role_details, body.roles)
     s.role_types = get_role_types(db, body.roles)
     set_client_links(db, s, body.client_ids)
     s.networks = build_networks(body.networks)

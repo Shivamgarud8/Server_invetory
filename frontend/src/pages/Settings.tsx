@@ -1,7 +1,8 @@
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { PageHead } from "../components/Layout";
-import { Field, Modal, useUi } from "../components/ui";
+import { FormModal } from "../components/form";
+import { Field, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { invalidateLookups, useLoad } from "../lib/hooks";
@@ -70,8 +71,7 @@ function LookupCard<T extends { id: number; name: string }>({ kind, title, blank
         ))}
       </ul>
       {e && (
-        <Modal title={`${e.id ? "Edit" : "Add"} ${title.toLowerCase().replace(/s$/, "")}`} onClose={() => setEditing(null)}
-          footer={<><button className="btn" onClick={() => setEditing(null)}>Cancel</button><button className="btn primary" onClick={save}>Save</button></>}>
+        <FormModal title={`${e.id ? "Edit" : "Add"} ${title.toLowerCase().replace(/s$/, "")}`} onClose={() => setEditing(null)} value={editing} onSave={save}>
           <div className="form-grid">
             <Field label="Name" required><input value={String(e.name ?? "")} onChange={(ev) => setE("name", ev.target.value)} autoFocus /></Field>
             {"code" in e && <Field label="Code (lowercase, e.g. rfid_gateway)" required><input className="mono" value={String(e.code ?? "")} disabled={!!e.is_system} onChange={(ev) => setE("code", ev.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"))} /></Field>}
@@ -80,7 +80,7 @@ function LookupCard<T extends { id: number; name: string }>({ kind, title, blank
             {"is_production" in e && <label className="check" style={{ alignSelf: "end" }}><input type="checkbox" checked={!!e.is_production} onChange={(ev) => setE("is_production", ev.target.checked)} /> Production environment</label>}
             {"default_port" in e && <Field label="Default port"><input type="number" value={e.default_port == null ? "" : Number(e.default_port)} onChange={(ev) => setE("default_port", ev.target.value ? +ev.target.value : null)} /></Field>}
           </div>
-        </Modal>
+        </FormModal>
       )}
     </div>
   );

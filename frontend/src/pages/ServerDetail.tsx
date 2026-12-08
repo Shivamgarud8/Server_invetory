@@ -1,6 +1,7 @@
 import { ArrowLeft, FileJson } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useDraftParam, type Draft } from "../components/form";
 import { PageHead } from "../components/Layout";
 import { SecretCell } from "../components/SecretCell";
 import { ClientChip, ClientChips, Empty, EnvBadge, HealthBadge, RoleChips, SharedBadge, StatusBadge, StatusIcon, TagChips, fmtDate, timeAgo, useUi } from "../components/ui";
@@ -9,6 +10,7 @@ import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
 import { ExtLink, LiveTag, RangePicker, TimeChart, fmtBytes, fmtDuration, fmtPct, grafanaServerUrl, useIntegrationLinks } from "../components/monitoring";
 import type { AuditEntry, Credential, Deployment, MetricRange, Server, ServerMetricHistory } from "../lib/types";
+import { RoleDetailsView, sectionsFor } from "../components/roleDetails";
 import { IP_TYPE_LABEL, ServerForm, useRoleNames } from "./Servers";
 
 export function ServerDetail() {
@@ -24,6 +26,8 @@ export function ServerDetail() {
     [id],
   );
   const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Draft<never> | undefined>();
+  useDraftParam<never>("server", (d) => { if (d.editId === Number(id)) { setDraft(d); setEditing(true); } });
   const roleNames = useRoleNames();
   const links = useIntegrationLinks();
 
@@ -57,14 +61,11 @@ export function ServerDetail() {
       </PageHead>
 
       <div className="row" style={{ marginBottom: 6 }}><span className="small muted">Inventory sizing</span> <LiveTag state="manual" /></div>
-      <div className="grid grid-3" style={{ marginBottom: 16 }}>
+      <div className="grid grid-4" style={{ marginBottom: 16 }}>
         <div className="card stat"><div className="label">CPU</div><div className="value">{spec?.cpu_cores ?? "–"}</div><div className="sub">cores</div></div>
         <div className="card stat"><div className="label">RAM</div><div className="value">{spec?.ram_gb != null ? +spec.ram_gb : "–"}</div><div className="sub">GB</div></div>
-        <div className="card stat">
-          <div className="label">Disk</div><div className="value">{spec?.disk_gb != null ? +spec.disk_gb : "–"}</div>
-          <div className="sub">GB{spec?.disk_usage_pct != null && ` · ${+spec.disk_usage_pct}% used`}</div>
-          {spec?.disk_usage_pct != null && <div className="bar" style={{ marginTop: 6 }}><div style={{ width: `${spec.disk_usage_pct}%`, background: +spec.disk_usage_pct > 85 ? "var(--danger)" : +spec.disk_usage_pct > 70 ? "var(--warn)" : "var(--ok)" }} /></div>}
-        </div>
+        <div className="card stat"><div className="label">Disk</div><div className="value">{spec?.disk_gb != null ? +spec.disk_gb : "–"}</div><div className="sub">GB</div></div>
+        <div className="card stat"><div className="label">Extra storage</div><div className="value">{spec?.extra_storage_gb != null ? +spec.extra_storage_gb : "–"}</div><div className="sub">GB</div></div>
       </div>
 
       {can("monitoring.view") && <ServerMetricsPanel server={s} />}
@@ -86,28 +87,15 @@ export function ServerDetail() {
             <dt>Key reference</dt><dd>{s.ssh_key_ref || "—"}</dd>
             <dt>Provider</dt><dd>{s.provider || "—"}</dd>
             <dt>Location</dt><dd>{s.location || "—"}</dd>
-            <dt>Owner</dt><dd>{s.owner || "—"}</dd>
             <dt>Prometheus</dt><dd className="mono small">{[s.prometheus_instance && `node ${s.prometheus_instance}`, s.cadvisor_instance && `cAdvisor ${s.cadvisor_instance}`].filter(Boolean).join(" · ") || "—"}</dd>
             <dt>Description</dt><dd>{s.purpose || "—"}</dd>
             <dt>Notes</dt><dd style={{ whiteSpace: "pre-wrap" }}>{s.notes || "—"}</dd>
           </dl>
         </div>
         <div className="card card-pad">
-          <h2>Operating system & runtime</h2>
-          <dl className="kv">
-            <dt>OS</dt><dd>{[s.os_name, s.os_version].filter(Boolean).join(" ") || "—"}</dd>
-            <dt>Kernel</dt><dd className="mono">{s.kernel_version || "—"}</dd>
-            <dt>Architecture</dt><dd>{s.architecture || "—"}</dd>
-            <dt>Docker</dt><dd className="mono">{s.docker_version || "—"}</dd>
-            <dt>Docker Compose</dt><dd className="mono">{s.compose_version || "—"}</dd>
-            <dt>Exposed ports</dt><dd className="mono small" style={{ whiteSpace: "pre-wrap" }}>{s.exposed_ports || "—"}</dd>
-            <dt>Firewall</dt><dd className="small" style={{ whiteSpace: "pre-wrap" }}>{s.firewall_notes || "—"}</dd>
-            <dt>Mounts</dt><dd className="mono small" style={{ whiteSpace: "pre-wrap" }}>{s.mount_points || "—"}</dd>
-            <dt>Backup</dt><dd className="small" style={{ whiteSpace: "pre-wrap" }}>{s.backup_policy || "—"}</dd>
-            <dt>Recovery</dt><dd className="small" style={{ whiteSpace: "pre-wrap" }}>{s.recovery_instructions || "—"}</dd>
-            <dt>Added</dt><dd>{fmtDate(s.created_at, true)}</dd>
-            <dt>Last updated</dt><dd>{fmtDate(s.updated_at, true)}</dd>
-          </dl>
+          <h2>What runs here</h2>
+          {sectionsFor(s.roles).length ? <RoleDetailsView roles={s.roles} value={s.role_details} />
+            : <p className="muted">{s.roles.length ? "These roles have no extra fields." : "No role picked yet."} Pick roles in Edit to record domains, containers, ports and databases.</p>}
         </div>
 
         <HostedClients serverId={s.id} />
@@ -159,7 +147,7 @@ export function ServerDetail() {
           </div>
         )}
       </div>
-      {editing && <ServerForm initial={s} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
+      {editing && <ServerForm initial={s} draft={draft} onClose={() => { setEditing(false); setDraft(undefined); }} onSaved={() => { setEditing(false); setDraft(undefined); reload(); }} />}
     </>
   );
 }

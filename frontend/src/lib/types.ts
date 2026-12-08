@@ -22,7 +22,16 @@ export interface Network { id?: number; ip_type: IpType; ip_address: string; lab
 export interface ServerRoleType { id: number; code: string; name: string; is_system: boolean; sort_order: number }
 export type Health = "healthy" | "warning" | "critical" | "offline" | "unknown";
 export interface ClientBrief { id: number; name: string; color: string }
-export interface Spec { cpu_cores: number | null; ram_gb: number | null; disk_gb: number | null; disk_usage_pct: number | null }
+export interface Spec { cpu_cores: number | null; ram_gb: number | null; disk_gb: number | null; disk_usage_pct: number | null; extra_storage_gb: number | null }
+export interface ContainerRow { name: string; port?: number | null }
+/** What runs on a server, by role group (3.0.1 server form). */
+export interface RoleDetails {
+  nginx?: { domains?: string[]; upstreams?: string[]; ports?: string | null } | null;
+  frontend?: { containers?: ContainerRow[] } | null;
+  api?: { containers?: ContainerRow[] } | null;
+  database?: { engine?: string | null; port?: number | null; databases?: string[] } | null;
+  redis?: { port?: number | null } | null;
+}
 
 export interface Server {
   id: number;
@@ -62,6 +71,7 @@ export interface Server {
   cadvisor_instance: string | null;
   grafana_url: string | null;
   spec: Spec | null;
+  role_details: RoleDetails | null;
   networks: Network[];
   tags: Tag[];
   created_at: string;
@@ -204,6 +214,10 @@ export interface Client {
 export interface Domain {
   id: number;
   name: string;
+  /** Protocol used for the uptime check; SSL is tracked for https only. */
+  scheme: "http" | "https";
+  /** Monitor label, e.g. "Domain 1" when no name was given. */
+  monitor_name: string;
   client: ClientBrief | null;
   environment: Environment | null;
   server: { id: number; name: string } | null;

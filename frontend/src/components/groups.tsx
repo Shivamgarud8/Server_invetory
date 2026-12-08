@@ -6,7 +6,8 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad, useLookups } from "../lib/hooks";
 import type { Client, GroupKind, Server, TargetGroup } from "../lib/types";
-import { Field, Modal, useUi } from "./ui";
+import { FormModal } from "./form";
+import { Field, useUi } from "./ui";
 
 interface MemberRow { server_id: string; client_id: string; label: string }
 
@@ -66,9 +67,8 @@ export function GroupEditor({ kind, group, onClose, onSaved }: {
   };
 
   return (
-    <Modal wide title={group ? `Edit ${text.title}` : `New ${text.title}`} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy || !name.trim()} onClick={save}>{busy ? "Saving…" : "Save"}</button></>}>
+    <FormModal wide title={group ? `Edit ${text.title}` : `New ${text.title}`} onClose={onClose} value={[name, description, env, members]}
+      onSave={save} saving={busy} canSave={!!name.trim()}>
       <p className="small muted" style={{ marginTop: 0 }}>{text.help}</p>
       <div className="form-grid">
         <Field label="Name" required><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "release" ? "e.g. Retail clients" : "e.g. Metro production"} /></Field>
@@ -107,7 +107,7 @@ export function GroupEditor({ kind, group, onClose, onSaved }: {
           <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setMembers((ms) => [...ms, { server_id: "", client_id: "", label: "" }])}><Plus /> Add member</button>
         </div>
       </div>
-    </Modal>
+    </FormModal>
   );
 }
 

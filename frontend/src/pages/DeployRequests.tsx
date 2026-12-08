@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { GroupEditor, MemberChips } from "../components/groups";
+import { FormModal } from "../components/form";
 import { ClientChip, EnvBadge, Field, Modal, StatusIcon, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -207,9 +208,8 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
   const ready = f.application_id && f.environment_id && f.requested_version.trim() && targets.length > 0;
 
   return (
-    <Modal wide title={initial ? `Edit request #${initial.id}` : "New deployment request"} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy || !ready} onClick={save}>{busy ? "Sending…" : initial ? "Save" : "Send for review"}</button></>}>
+    <FormModal wide title={initial ? `Edit request #${initial.id}` : "New deployment request"} onClose={onClose} value={f}
+      onSave={save} saving={busy} canSave={!!ready} saveLabel={initial ? "Save" : "Send for review"}>
       <div className="form-grid">
         <div className="form-section" style={{ borderTop: 0, marginTop: 0, paddingTop: 0 }}>1 · What</div>
         <Field label="Application" required>
@@ -275,7 +275,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
         <Field label="Image tag (optional — replaces only the tag of each target's image)"><input className="mono" value={f.image_tag} onChange={(e) => set("image_tag", e.target.value)} /></Field>
         <Field label="Notes for the reviewer" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="What changes, any downtime, when to deploy…" /></Field>
       </div>
-    </Modal>
+    </FormModal>
   );
 }
 

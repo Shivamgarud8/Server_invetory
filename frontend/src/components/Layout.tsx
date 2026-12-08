@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type Syntheti
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { Footer, ThemeSwitcher, useTheme } from "../lib/theme";
+import { AllDraftsButton } from "./form";
 import { GeneratorModal } from "./PasswordGenerator";
 import { EnvBadge } from "./ui";
 
@@ -172,6 +173,7 @@ export function Layout() {
           {me.all_environments ? <span className="badge gray">All environments</span> : me.environments.map((e) => <EnvBadge key={e.id} env={e} />)}
           {!me.totp_enabled && <NavLink to="/profile" className="badge warn" title="Enable two-factor authentication">2FA off</NavLink>}
           <span className="spacer" />
+          <AllDraftsButton />
           <button className="icon-btn" onClick={keyClick} title="Triple-click (or Ctrl+Shift+G) to open the password generator"
             aria-label="Password generator (triple-click)"><KeyRound /></button>
           <button className="btn sm" onClick={() => setGen(true)}>Generate Password</button>

@@ -355,3 +355,22 @@ table.tbl { width: 100%; border-collapse: collapse; }
   }
 }
 .unsaved-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+/* ---------------------------------------------------------------- 3.0.1 forms & drafts */
+.modal-head .btn { padding: 6px 12px; }
+.draft-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.draft-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); }
+.draft-list li .grow { flex: 1; min-width: 0; }
+/* Two- or three-way toggle (e.g. https:// | http://) */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; flex: none; }
+.seg button { border: 0; background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-family: var(--mono); font-size: 12.5px; cursor: pointer; transition: background 150ms var(--ease), color 150ms var(--ease); }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--text); color: var(--panel); }
+details.more { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; }
+details.more > summary { cursor: pointer; padding: 10px 0; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 6px; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary svg { transition: transform 150ms var(--ease); }
+details.more[open] > summary svg { transform: rotate(90deg); }
+details.more > .form-grid { padding-bottom: 12px; }
+.role-section { border: 1px solid var(--border); border-left: 3px solid var(--text); border-radius: 8px; padding: 10px 12px; background: var(--panel-2); animation: fade-in 160ms var(--ease); }
+.role-section-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }

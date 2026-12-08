@@ -105,7 +105,7 @@ function BundleModal({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Modal title={<><LockKeyhole /> Create encrypted recovery bundle</>} onClose={onClose}
+    <Modal locked title={<><LockKeyhole /> Create encrypted recovery bundle</>} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || pp.length < 12 || !pwd} onClick={go}>{busy ? "Encrypting…" : "Download bundle"}</button></>}>
       <div className="grid" style={{ gap: 12 }}>
         <div className="alert warn">This file contains every current password (encrypted). Keep the passphrase somewhere else — e.g. a password manager or sealed envelope. It is not stored anywhere by the portal.</div>

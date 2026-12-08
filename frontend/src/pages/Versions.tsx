@@ -5,6 +5,7 @@ import {
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
+import { FormModal } from "../components/form";
 import { ClientChip, Empty, EnvBadge, Field, Modal, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api, download } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -143,7 +144,7 @@ function UpdateVersion({ d, onClose, onSaved }: { d: Deployment; onClose: () => 
     }
   };
   return (
-    <Modal title="Update version" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="uv">Save</button></>}>
+    <FormModal title="Update version" onClose={onClose} formId="uv" value={[v, image, githubUrl, notes, when]}>
       <form id="uv" className="form-grid" onSubmit={submit}>
         <dl className="kv full">
           <dt>Application</dt><dd><b>{d.application.name}</b> / {d.component}</dd>
@@ -156,7 +157,7 @@ function UpdateVersion({ d, onClose, onSaved }: { d: Deployment; onClose: () => 
         <Field label="GitHub release link (optional)" full><input value={githubUrl} onChange={(e) => setGithubUrl(e.target.value)} placeholder="https://github.com/<org>/<repo>/releases/tag/v3.33.5" /></Field>
         <Field label="Notes / change reference" full><textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Release notes, ticket, MR link…" /></Field>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 
@@ -192,7 +193,7 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
     }
   };
   return (
-    <Modal wide title={initial ? "Edit application instance" : "Track an application instance"} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="dep">Save</button></>}>
+    <FormModal wide title={initial ? "Edit application instance" : "Track an application instance"} onClose={onClose} formId="dep" value={f}>
       <form id="dep" className="form-grid" onSubmit={submit}>
         <Field label="Application" required>
           <select required value={f.application_id} onChange={(e) => set("application_id", e.target.value)}><option value="">Select…</option>{apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
@@ -219,7 +220,7 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
         <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
         {!apps.length && <div className="alert warn full">Create an application in the Applications tab first.</div>}
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 
@@ -354,14 +355,14 @@ function Applications() {
       </table>
       {data && !data.length && <Empty>No applications yet.</Empty>}
       {editing && (
-        <Modal title={editing === "new" ? "Add application" : `Edit ${editing.name}`} onClose={() => setEditing(null)} footer={<><button className="btn" onClick={() => setEditing(null)}>Cancel</button><button className="btn primary" form="appf">Save</button></>}>
+        <FormModal title={editing === "new" ? "Add application" : `Edit ${editing.name}`} onClose={() => setEditing(null)} formId="appf" value={f}>
           <form id="appf" className="form-grid" onSubmit={submit}>
             <Field label="Name" required><input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="TagID API" /></Field>
             <Field label="Category"><input value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} placeholder="Application, Database, Infra…" /></Field>
             <Field label="Repository URL" full><input value={f.repository_url} onChange={(e) => setF({ ...f, repository_url: e.target.value })} /></Field>
             <Field label="Description" full><textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
           </form>
-        </Modal>
+        </FormModal>
       )}
     </div>
   );

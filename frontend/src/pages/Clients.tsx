@@ -1,13 +1,14 @@
 import {
-  ArrowLeft, Boxes, CornerDownRight, Database as DatabaseIcon, Globe, LifeBuoy, Lock, Network, Package, Pencil, Plus,
+  ArrowLeft, Boxes, CornerDownRight, Database as DatabaseIcon, Globe, Lock, Network, Package, Pencil, Plus,
   Server as ServerIcon, Sparkles, Star, Unlink, X, type LucideIcon,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArchitectureEditor, SERVICE_STYLE, serviceIcon } from "../components/Architecture";
+import { DraftsButton, FormModal, useDraftParam, type Draft } from "../components/form";
 import { PageHead } from "../components/Layout";
 import { ExtLink, grafanaClientUrl, useIntegrationLinks } from "../components/monitoring";
-import { ChipPicker, Empty, EnvBadge, Field, HealthBadge, Modal, RoleChips, SharedBadge, fmtDate, useUi } from "../components/ui";
+import { ChipPicker, Empty, EnvBadge, Field, HealthBadge, RoleChips, SharedBadge, fmtDate, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useDebounced, useLoad, useLookups } from "../lib/hooks";
@@ -30,10 +31,19 @@ export function Clients() {
   const dq = useDebounced(q);
   const { data, reload } = useLoad(() => api.get<Client[]>("/clients", { q: dq }), [dq]);
   const [editing, setEditing] = useState<Client | "new" | null>(null);
+  const [draft, setDraft] = useState<Draft<ClientF> | undefined>();
+  const { toast } = useUi();
+  const resume = (d: Draft<ClientF>) => {
+    if (!d.editId) { setDraft(d); setEditing("new"); return; }
+    api.get<Client>(`/clients/${d.editId}`).then((c) => { setDraft(d); setEditing(c); }).catch((e) => toast(e.message, true));
+  };
+  useDraftParam<ClientF>("client", resume);
+  const closeForm = () => { setEditing(null); setDraft(undefined); };
 
   return (
     <>
       <PageHead title="Clients & Architecture" sub="One workspace per client: servers, services, domains, credentials and a live architecture diagram">
+        <DraftsButton kind="client" onResume={(d) => resume(d as Draft<ClientF>)} />
         {can("clients.create") && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> Add client</button>}
       </PageHead>
       <div className="card" style={{ marginBottom: 16 }}>
@@ -65,36 +75,47 @@ export function Clients() {
         ))}
       </div>
       {data && !data.length && <div className="card"><Empty>No clients yet. Add your first client (e.g. Snitch) to start mapping its infrastructure.</Empty></div>}
-      {editing && <ClientForm initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={(c) => { setEditing(null); reload(); nav(`/clients/${c.id}?tab=${editing === "new" ? "template" : "overview"}`); }} />}
+      {editing && <ClientForm initial={editing === "new" ? null : editing} draft={draft} onClose={closeForm} onSaved={(c) => { closeForm(); reload(); nav(`/clients/${c.id}?tab=${editing === "new" ? "template" : "overview"}`); }} />}
     </>
   );
 }
 
-export function ClientForm({ initial, onClose, onSaved }: { initial: Client | null; onClose: () => void; onSaved: (c: Client) => void }) {
+type ClientF = { name: string; code: string; description: string; environment_id: string; architecture_type: string; color: string };
+
+export function ClientForm({ initial, draft, onClose, onSaved }: { initial: Client | null; draft?: Draft<ClientF>; onClose: () => void; onSaved: (c: Client) => void }) {
   const { toast } = useUi();
-  const [f, setF] = useState({
+  const [busy, setBusy] = useState(false);
+  const [f, setF] = useState<ClientF>(() => ({
     name: initial?.name || "", code: initial?.code || "", description: initial?.description || "",
     environment_id: initial?.environment ? String(initial.environment.id) : "",
     architecture_type: initial?.architecture_type || "three_tier", color: initial?.color || "#52525b",
+    ...(draft?.data || {}),
+  }));
+  // Contact, notes, runbook, backup, recovery plan and Grafana URL are no longer edited here,
+  // but are sent back unchanged so existing values are kept.
+  const kept = {
     contact: initial?.contact || "", notes: initial?.notes || "", runbook: initial?.runbook || "",
     backup_policy: initial?.backup_policy || "", recovery_plan: initial?.recovery_plan || "", grafana_url: initial?.grafana_url || "",
-  });
+  };
   const lk = useLookups();
   const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const body = { ...f, environment_id: f.environment_id ? +f.environment_id : null };
+    const body = { ...kept, ...f, environment_id: f.environment_id ? +f.environment_id : null };
+    setBusy(true);
     try {
       const c = initial ? await api.put<Client>(`/clients/${initial.id}`, body) : await api.post<Client>("/clients", body);
       toast(initial ? "Client updated" : "Client created");
       onSaved(c);
     } catch (e) {
       toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
     }
   };
   return (
-    <Modal wide title={initial ? `Edit ${initial.name}` : "Add client"} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="cf">Save</button></>}>
+    <FormModal wide title={initial ? `Edit ${initial.name}` : "Add client"} onClose={onClose} formId="cf" saving={busy} value={f}
+      draft={{ kind: "client", title: f.name || initial?.name || "", editId: initial?.id ?? null, draftId: draft?.id }}>
       <form id="cf" className="form-grid" onSubmit={submit}>
         <Field label="Client name" required><input required value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Snitch" /></Field>
         <Field label="Short code"><input value={f.code} onChange={(e) => set("code", e.target.value)} placeholder="SNT" /></Field>
@@ -110,21 +131,14 @@ export function ClientForm({ initial, onClose, onSaved }: { initial: Client | nu
         </Field>
         <Field label="Colour"><input type="color" value={f.color} onChange={(e) => set("color", e.target.value)} style={{ height: 38, padding: 2 }} /></Field>
         <Field label="Description" full><input value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="E-commerce platform, 3-tier on AWS" /></Field>
-        <Field label="Contact" full><input value={f.contact} onChange={(e) => set("contact", e.target.value)} placeholder="Client tech contact / escalation" /></Field>
-        <div className="form-section">Operations</div>
-        <Field label="Runbook / maintenance notes" full><textarea rows={4} value={f.runbook} onChange={(e) => set("runbook", e.target.value)} placeholder="Deploy steps, restart order, known issues…" /></Field>
-        <Field label="Backup policy" full><textarea value={f.backup_policy} onChange={(e) => set("backup_policy", e.target.value)} placeholder="pg_dump nightly 02:00 → MinIO, 30 days retention…" /></Field>
-        <Field label="Grafana dashboard URL" full><input value={f.grafana_url} onChange={(e) => set("grafana_url", e.target.value)} placeholder="Leave empty to use the Grafana client link template from Settings" /></Field>
-        <Field label="Disaster recovery plan" full><textarea rows={4} value={f.recovery_plan} onChange={(e) => set("recovery_plan", e.target.value)} placeholder="1. Provision new DB server… 2. Restore latest dump… 3. Update DNS…" /></Field>
-        <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 
 // ---------------------------------------------------------------- workspace
 
-type Tab = "overview" | "architecture" | "servers" | "services" | "domains" | "credentials" | "runbook" | "template";
+type Tab = "overview" | "architecture" | "servers" | "services" | "domains" | "credentials" | "template";
 
 export function ClientWorkspace() {
   const { id } = useParams();
@@ -138,6 +152,9 @@ export function ClientWorkspace() {
   const setTab = (t: Tab) => setSp({ tab: t });
   const { data: c, reload } = useLoad(() => api.get<Client>(`/clients/${cid}`), [cid]);
   const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Draft<ClientF> | undefined>();
+  useDraftParam<ClientF>("client", (d) => { if (d.editId === cid) { setDraft(d); setEditing(true); } });
+  const closeForm = () => { setEditing(false); setDraft(undefined); };
 
   if (!c) return null;
   const remove = async () => {
@@ -148,7 +165,7 @@ export function ClientWorkspace() {
   const tabs: [Tab, string, boolean, LucideIcon][] = [
     ["architecture", "Architecture", true, Network], ["overview", "Infrastructure", true, Boxes], ["servers", `Servers (${c.server_count})`, can("servers.view"), ServerIcon],
     ["services", `Services (${c.service_count})`, can("versions.view"), Package], ["domains", `Domains (${c.domain_count})`, true, Globe],
-    ["credentials", `Credentials (${c.credential_count})`, can("credentials.view"), Lock], ["runbook", "Runbook & DR", true, LifeBuoy],
+    ["credentials", `Credentials (${c.credential_count})`, can("credentials.view"), Lock],
     ["template", "Template wizard", can("clients.update") && can("servers.create"), Sparkles],
   ];
 
@@ -170,15 +187,8 @@ export function ClientWorkspace() {
       {tab === "services" && <ClientServices clientId={c.id} />}
       {tab === "domains" && <DomainsTable clientId={c.id} />}
       {tab === "credentials" && <Credentials clientId={c.id} embedded />}
-      {tab === "runbook" && (
-        <div className="grid grid-2">
-          {([["Runbook / maintenance", c.runbook], ["Backup policy", c.backup_policy], ["Disaster recovery plan", c.recovery_plan], ["Notes", c.notes]] as const).map(([t, v]) => (
-            <div key={t} className="card card-pad"><h2>{t}</h2><div style={{ whiteSpace: "pre-wrap" }}>{v || <span className="muted">Not written yet — click “Edit client”.</span>}</div></div>
-          ))}
-        </div>
-      )}
       {tab === "template" && <TemplateWizard client={c} onDone={() => { reload(); setTab("architecture"); }} />}
-      {editing && <ClientForm initial={c} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />}
+      {editing && <ClientForm initial={c} draft={draft} onClose={closeForm} onSaved={() => { closeForm(); reload(); }} />}
     </>
   );
 }
@@ -348,8 +358,8 @@ export function DatabaseForm({ initial, clientId, onClose, onSaved }: { initial:
   };
   const engines = (instances || []).filter((d) => d.service_type === "database" && (!f.server_id || d.server?.id === +f.server_id));
   return (
-    <Modal wide title={initial ? `Edit ${initial.name}` : "Add database"} onClose={onClose}
-      footer={<>{initial && can("clients.delete") && <button className="btn danger" onClick={remove}>Delete</button>}<span className="spacer" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="dbf">Save</button></>}>
+    <FormModal wide title={initial ? `Edit ${initial.name}` : "Add database"} onClose={onClose} formId="dbf" value={f}
+      footer={initial && can("clients.delete") ? <button className="btn danger" onClick={remove}>Delete</button> : undefined}>
       <form id="dbf" className="form-grid" onSubmit={submit}>
         <Field label="Database name" required><input required className="mono" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="tagid_v4_prod" /></Field>
         <Field label="Engine"><select value={f.engine} onChange={(e) => set("engine", e.target.value)}>{["postgresql", "mysql", "mariadb", "mongodb", "redis", "mssql", "oracle", "other"].map((x) => <option key={x}>{x}</option>)}</select></Field>
@@ -361,7 +371,7 @@ export function DatabaseForm({ initial, clientId, onClose, onSaved }: { initial:
         <div className="full"><ChipPicker options={(instances || []).filter((d) => d.service_type !== "database").map((d) => ({ value: d.id, label: label(d) }))} value={f.connection_ids} onChange={(v) => set("connection_ids", v)} empty="No application instances recorded yet." /></div>
         <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 

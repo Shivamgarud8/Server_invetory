@@ -155,7 +155,7 @@ function RotateModal({ c, onClose, onDone }: { c: Credential; onClose: () => voi
     }
   };
   return (
-    <Modal wide title={<><KeyRound /> New password — {c.name}</>} onClose={onClose}
+    <Modal wide locked title={<><KeyRound /> New password — {c.name}</>} onClose={onClose}
       footer={step === "confirm" ? <>
         <button className="btn" onClick={() => setStep("generate")}><ArrowLeft /> Back</button>
         <button className="btn primary" disabled={busy || !reason.trim()} onClick={assign}>{busy ? "Saving…" : "Assign password"}</button>

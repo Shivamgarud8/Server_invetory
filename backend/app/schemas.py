@@ -302,7 +302,55 @@ class SpecIn(ORM):
     cpu_cores: int | None = Field(default=None, ge=0, le=4096)
     ram_gb: float | None = Field(default=None, ge=0)
     disk_gb: float | None = Field(default=None, ge=0)
-    disk_usage_pct: float | None = Field(default=None, ge=0, le=100)
+    disk_usage_pct: float | None = Field(default=None, ge=0, le=100)  # not shown since 3.0.1; kept
+    extra_storage_gb: float | None = Field(default=None, ge=0)
+
+
+# ---- per-role details of a server (3.0.1). Keys match the role groups shown in the server form.
+Port = Field(default=None, ge=1, le=65535)
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+
+class ContainerRow(BaseModel):
+    name: ShortText
+    port: int | None = Port
+
+
+class NginxDetails(BaseModel):
+    domains: list[ShortText] = Field(default=[], max_length=200)
+    upstreams: list[ShortText] = Field(default=[], max_length=200)  # host:port or server name
+    ports: str | None = Field(default=None, max_length=255)  # e.g. "80, 443"
+
+
+class ContainerDetails(BaseModel):
+    containers: list[ContainerRow] = Field(default=[], max_length=200)
+
+
+class DatabaseDetails(BaseModel):
+    engine: str | None = Field(default=None, max_length=32)
+    port: int | None = Port
+    databases: list[ShortText] = Field(default=[], max_length=500)
+
+
+class RedisDetails(BaseModel):
+    port: int | None = Port
+
+
+class RoleDetails(BaseModel):
+    """What runs on a server, by role: Nginx (proxy), Frontend / UI, API / Worker, Database, Redis (cache)."""
+
+    nginx: NginxDetails | None = None
+    frontend: ContainerDetails | None = None
+    api: ContainerDetails | None = None
+    database: DatabaseDetails | None = None
+    redis: RedisDetails | None = None
+
+
+# Which server role codes show which section (a role group appears when any of its roles is picked)
+ROLE_DETAIL_SECTIONS = {
+    "nginx": ("proxy",), "frontend": ("frontend",), "api": ("application", "worker"),
+    "database": ("database",), "redis": ("cache",),
+}
 
 
 ROLE_CODE = r"^[a-z][a-z0-9_]{1,31}$"
@@ -357,6 +405,8 @@ class ServerIn(BaseModel):
     spec: SpecIn = SpecIn()
     networks: list[NetworkIn] = []
     tag_ids: list[int] = []
+    # Left out = keep what is stored (older clients and scripts do not send it)
+    role_details: RoleDetails | None = None
 
     @field_validator("networks")
     @classmethod
@@ -428,6 +478,7 @@ class ServerOut(ORM):
     cadvisor_instance: str | None = None
     grafana_url: str | None = None
     spec: SpecIn | None
+    role_details: RoleDetails | None = None
     networks: list[NetworkOut]
     tags: list[TagOut]
     created_at: datetime

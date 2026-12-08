@@ -273,6 +273,9 @@ class Server(Base):
     prometheus_instance: Mapped[str | None] = mapped_column(String(255))
     cadvisor_instance: Mapped[str | None] = mapped_column(String(255))
     grafana_url: Mapped[str | None] = mapped_column(String(500))  # overrides the Grafana server link template
+    # Per-role details from the server form (3.0.1): {"nginx": {...}, "frontend": {...}, "api": {...},
+    # "database": {...}, "redis": {...}} — see schemas.RoleDetails
+    role_details: Mapped[dict | None] = mapped_column(JSONB)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _ts()
@@ -322,7 +325,8 @@ class ServerSpec(Base):
     cpu_cores: Mapped[int | None] = mapped_column(Integer)
     ram_gb: Mapped[float | None] = mapped_column(Numeric(10, 2))
     disk_gb: Mapped[float | None] = mapped_column(Numeric(12, 2))
-    disk_usage_pct: Mapped[float | None] = mapped_column(Numeric(5, 2))
+    disk_usage_pct: Mapped[float | None] = mapped_column(Numeric(5, 2))  # no longer shown (3.0.1), kept
+    extra_storage_gb: Mapped[float | None] = mapped_column(Numeric(12, 2))
     server: Mapped[Server] = relationship(back_populates="spec")
 
 

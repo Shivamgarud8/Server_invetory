@@ -56,16 +56,21 @@ export const useUi = () => useContext(Ctx);
 
 // ---------------------------------------------------------------- modal
 
-export function Modal({ title, children, footer, onClose, wide }: {
-  title: ReactNode; children: ReactNode; footer?: ReactNode; onClose: () => void; wide?: boolean;
+/**
+ * Dialog. `locked` (for dialogs where the user types something) ignores Esc and
+ * outside clicks so typed data is not lost; forms use FormModal from ./form instead.
+ */
+export function Modal({ title, children, footer, onClose, wide, locked }: {
+  title: ReactNode; children: ReactNode; footer?: ReactNode; onClose: () => void; wide?: boolean; locked?: boolean;
 }) {
   useEffect(() => {
+    if (locked) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, locked]);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onMouseDown={(e) => !locked && e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal="true">
         <div className="modal-head">
           <h2>{title}</h2>

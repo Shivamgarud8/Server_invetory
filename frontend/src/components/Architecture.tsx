@@ -32,6 +32,7 @@ import { useAuth } from "../lib/auth";
 import { idUpgrader } from "../lib/diagramIds";
 import type { Credential, Database, Deployment, Domain, Server } from "../lib/types";
 import { SecretCell } from "./SecretCell";
+import { RoleDetailsView } from "./roleDetails";
 import { EnvBadge, HealthBadge, Modal, fmtDate, useUi } from "./ui";
 
 // ---------------------------------------------------------------- look & feel
@@ -329,11 +330,9 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
             <dt>Additional</dt><dd className="mono">{ip("additional")}</dd>
             <dt>SSH</dt><dd className="mono">{server.ssh_user && sshHost ? `ssh ${server.ssh_port && server.ssh_port !== 22 ? `-p ${server.ssh_port} ` : ""}${server.ssh_user}@${sshHost}` : "—"}</dd>
             <dt>Auth</dt><dd>{server.ssh_auth_method || "—"}{server.ssh_key_ref ? ` · key: ${server.ssh_key_ref}` : ""}</dd>
-            <dt>OS</dt><dd>{[server.os_name, server.os_version].filter(Boolean).join(" ") || "—"}</dd>
-            <dt>Spec</dt><dd>{server.spec?.cpu_cores ?? "–"} vCPU · {server.spec?.ram_gb ?? "–"} GB RAM · {server.spec?.disk_gb ?? "–"} GB</dd>
-            <dt>Docker</dt><dd className="mono">{server.docker_version || "—"} / compose {server.compose_version || "—"}</dd>
-            <dt>Ports</dt><dd className="mono" style={{ whiteSpace: "pre-wrap" }}>{server.exposed_ports || "—"}</dd>
+            <dt>Spec</dt><dd>{server.spec?.cpu_cores ?? "–"} vCPU · {server.spec?.ram_gb != null ? +server.spec.ram_gb : "–"} GB RAM · {server.spec?.disk_gb != null ? +server.spec.disk_gb : "–"} GB{server.spec?.extra_storage_gb != null ? ` + ${+server.spec.extra_storage_gb} GB extra` : ""}</dd>
           </dl>
+          <RoleDetailsView roles={server.roles} value={server.role_details} />
           <div>
             <h3>Services</h3>
             {services.length ? services.map((s) => {
@@ -344,8 +343,6 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
                 <span className="spacer" /><span className="mono small">{s.current_version}</span>
               </div>;
             }) : <p className="muted small">None recorded</p>}
-            <h3 style={{ marginTop: 14 }}>Recovery</h3>
-            <p className="small" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{server.recovery_instructions || server.backup_policy || <span className="muted">No recovery notes yet</span>}</p>
           </div>
         </div>
       )}

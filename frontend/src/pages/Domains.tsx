@@ -1,5 +1,6 @@
 import { Globe, Pencil, Plus, Radar, Route as RouteIcon, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { DraftsButton, FormModal, useDraftParam, type Draft } from "../components/form";
 import { PageHead } from "../components/Layout";
 import { SslBadge } from "../components/monitoring";
 import { ClientChip, Empty, EnvBadge, Field, HealthBadge, Modal, fmtDate, useUi } from "../components/ui";
@@ -25,6 +26,16 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
   const { data, reload } = useLoad(() => api.get<Domain[]>("/domains", { client_id: clientId, q: dq }), [clientId, dq]);
   const [editing, setEditing] = useState<Domain | "new" | null>(null);
   const [routing, setRouting] = useState<Domain | null>(null);
+  const [draft, setDraft] = useState<Draft<DomainF> | undefined>();
+  const resume = (d: Draft<DomainF>) => {
+    if (!d.editId) { setDraft(d); setEditing("new"); return; }
+    api.get<Domain[]>("/domains").then((all) => {
+      const x = all.find((y) => y.id === d.editId);
+      if (x) { setDraft(d); setEditing(x); } else toast("That domain no longer exists", true);
+    }).catch((e) => toast(e.message, true));
+  };
+  useDraftParam<DomainF>("domain", resume);
+  const closeForm = () => { setEditing(null); setDraft(undefined); };
 
   const remove = async (d: Domain) => {
     if (!(await confirm(`Delete domain ${d.name}?`))) return;
@@ -40,6 +51,7 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
         <input type="search" placeholder="Search domains…" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="spacer" />
         {can("monitoring.check") && <button className="btn" onClick={check} disabled={!data?.length}><Radar /> Check SSL & uptime now</button>}
+        <DraftsButton kind="domain" onResume={(d) => resume(d as Draft<DomainF>)} />
         {can("clients.create") && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> Add domain</button>}
       </div>
       <div className="table-wrap">
@@ -67,28 +79,37 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
         {data && !data.length && <Empty>No domains recorded.</Empty>}
       </div>
       {routing && <RoutesModal domain={routing} onClose={() => { setRouting(null); reload(); }} />}
-      {editing && <DomainForm initial={editing === "new" ? null : editing} clientId={clientId} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
+      {editing && <DomainForm initial={editing === "new" ? null : editing} draft={draft} clientId={clientId} onClose={closeForm} onSaved={() => { closeForm(); reload(); }} />}
     </div>
   );
 }
 
-function DomainForm({ initial, clientId, onClose, onSaved }: { initial: Domain | null; clientId?: number; onClose: () => void; onSaved: () => void }) {
+type DomainF = {
+  name: string; scheme: "http" | "https"; monitor_name: string; client_id: string; environment_id: string; server_id: string; record_type: string; target: string;
+  dns_provider: string; ssl_provider: string; ssl_expires_at: string; purpose: string; notes: string; monitor_enabled: boolean; check_interval_min: string;
+};
+
+function DomainForm({ initial, draft, clientId, onClose, onSaved }: { initial: Domain | null; draft?: Draft<DomainF>; clientId?: number; onClose: () => void; onSaved: () => void }) {
   const { toast } = useUi();
   const lk = useLookups();
   const { data: clients } = useLoad(() => api.get<Client[]>("/clients"));
   const { data: servers } = useLoad(() => api.get<Server[]>("/servers"));
-  const [f, setF] = useState({
-    name: initial?.name || "", client_id: String(initial?.client?.id || clientId || ""), environment_id: String(initial?.environment?.id || ""),
+  const [busy, setBusy] = useState(false);
+  const [f, setF] = useState<DomainF>(() => ({
+    name: initial?.name || "", scheme: initial?.scheme || "https", monitor_name: initial?.monitor_name || "", client_id: String(initial?.client?.id || clientId || ""), environment_id: String(initial?.environment?.id || ""),
     server_id: String(initial?.server?.id || ""), record_type: initial?.record_type || "A", target: initial?.target || "",
     dns_provider: initial?.dns_provider || "", ssl_provider: initial?.ssl_provider || "", ssl_expires_at: initial?.ssl_expires_at || "",
     purpose: initial?.purpose || "", notes: initial?.notes || "",
     monitor_enabled: initial ? initial.monitor_enabled : true, check_interval_min: String(initial?.check_interval_min ?? 10),
-  });
+    ...(draft?.data || {}),
+  }));
   const set = (k: keyof typeof f, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const body = { ...f, client_id: f.client_id ? +f.client_id : null, environment_id: f.environment_id ? +f.environment_id : null,
-      server_id: f.server_id ? +f.server_id : null, ssl_expires_at: f.ssl_expires_at || null, check_interval_min: +f.check_interval_min || 10 };
+      server_id: f.server_id ? +f.server_id : null, ssl_expires_at: f.ssl_expires_at || null, check_interval_min: +f.check_interval_min || 10,
+      monitor_name: f.monitor_name.trim() || null };
+    setBusy(true);
     try {
       if (initial) await api.put(`/domains/${initial.id}`, body);
       else await api.post("/domains", body);
@@ -96,13 +117,25 @@ function DomainForm({ initial, clientId, onClose, onSaved }: { initial: Domain |
       onSaved();
     } catch (e) {
       toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
     }
   };
   const visible = servers?.filter((s) => !f.client_id || !s.clients.length || s.clients.some((c) => c.id === +f.client_id)) || [];
   return (
-    <Modal title={initial ? `Edit ${initial.name}` : "Add domain"} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="df">Save</button></>}>
+    <FormModal wide title={initial ? `Edit ${initial.name}` : "Add domain"} onClose={onClose} formId="df" saving={busy} value={f}
+      draft={{ kind: "domain", title: f.name || initial?.name || "", editId: initial?.id ?? null, draftId: draft?.id }}>
       <form id="df" className="form-grid" onSubmit={submit}>
-        <Field label="Domain" required full><input required className="mono" value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="shop.snitch.com" /></Field>
+        <Field label="Domain" required full>
+          <div className="row" style={{ gap: 6 }}>
+            <div className="seg" role="group" aria-label="Protocol">
+              {(["https", "http"] as const).map((x) => <button key={x} type="button" aria-pressed={f.scheme === x} className={f.scheme === x ? "on" : ""} onClick={() => set("scheme", x)}>{x}://</button>)}
+            </div>
+            <input required className="mono" value={f.name} onChange={(e) => set("name", e.target.value.replace(/^https?:\/\//i, "").replace(/\/+$/, ""))} placeholder="shop.snitch.com" />
+          </div>
+          <span className="small muted">Uptime is checked on this address{f.scheme === "https" ? " and its SSL certificate is tracked" : " (no SSL check for http)"} automatically.</span>
+        </Field>
+        <Field label="Monitor name"><input value={f.monitor_name} onChange={(e) => set("monitor_name", e.target.value)} placeholder="Empty = next number (Domain 1, Domain 2…)" /></Field>
         <Field label="Client"><select value={f.client_id} onChange={(e) => set("client_id", e.target.value)}><option value="">—</option>{clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
         <Field label="Entry server (Nginx / proxy)"><select value={f.server_id} onChange={(e) => set("server_id", e.target.value)}><option value="">—</option>{visible.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.environment.name})</option>)}</select></Field>
         <Field label="Record type"><select value={f.record_type} onChange={(e) => set("record_type", e.target.value)}>{["A", "AAAA", "CNAME", "ALIAS", "MX", "TXT", "NS", "SRV", "OTHER"].map((r) => <option key={r}>{r}</option>)}</select></Field>
@@ -116,7 +149,7 @@ function DomainForm({ initial, clientId, onClose, onSaved }: { initial: Domain |
         <Field label="Purpose" full><input value={f.purpose} onChange={(e) => set("purpose", e.target.value)} placeholder="Customer storefront / admin panel / API" /></Field>
         <Field label="Notes" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </form>
-    </Modal>
+    </FormModal>
   );
 }
 

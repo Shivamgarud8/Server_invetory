@@ -2,6 +2,7 @@ import { Check, KeyRound, LockOpen, Pencil, Plus, ShieldOff, Trash2, X } from "l
 import { useMemo, useState, type FormEvent } from "react";
 import { PageHead } from "../components/Layout";
 import { GeneratorModal, StrengthMeter } from "../components/PasswordGenerator";
+import { FormModal } from "../components/form";
 import { Empty, EnvBadge, Field, Modal, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -153,7 +154,7 @@ function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
     }
   };
   return (
-    <Modal title={`Reset password — ${user.username}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="rp">Reset</button></>}>
+    <Modal locked title={`Reset password — ${user.username}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="rp">Reset</button></>}>
       <form id="rp" className="grid" style={{ gap: 12 }} onSubmit={submit}>
         <Field label="New password" required>
           <div className="input-group"><input className="mono" required value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" /><button type="button" className="btn" onClick={() => setGen(true)}><KeyRound /> Generate</button></div>
@@ -208,8 +209,7 @@ function UserForm({ initial, onClose, onSaved }: { initial: User | null; onClose
   const g = perms ? groupPerms(perms) : null;
 
   return (
-    <Modal wide title={initial ? `Edit ${initial.username}` : "Add user"} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="uf">Save</button></>}>
+    <FormModal wide title={initial ? `Edit ${initial.username}` : "Add user"} onClose={onClose} formId="uf" value={f}>
       <form id="uf" className="form-grid" onSubmit={submit} autoComplete="off">
         <Field label="Full name"><input value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
         <Field label="Email"><input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
@@ -289,6 +289,6 @@ function UserForm({ initial, onClose, onSaved }: { initial: User | null; onClose
         </p>
       </form>
       {gen && <GeneratorModal onClose={() => setGen(false)} onUse={(pw) => setF((p) => ({ ...p, password: pw }))} />}
-    </Modal>
+    </FormModal>
   );
 }
