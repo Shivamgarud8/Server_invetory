@@ -1,10 +1,11 @@
 /** Deployment requests: ask → review → deploy outside the portal → mark deployed or failed.
  *  Marking "deployed" updates the version on every target and writes version history. */
+import { ChevronRight, ExternalLink, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { GroupEditor, MemberChips } from "../components/groups";
-import { ClientChip, EnvBadge, Field, Modal, fmtDate, timeAgo, useUi } from "../components/ui";
+import { ClientChip, EnvBadge, Field, Modal, StatusIcon, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad, useLookups } from "../lib/hooks";
@@ -41,7 +42,7 @@ export function DeployRequests() {
     <>
       <PageHead title="Deployments" sub="Ask for a new version, get it approved, then record that it is live." />
       <div className="steps">
-        <span><b>1</b> Request</span><i>→</i><span><b>2</b> Review</span><i>→</i><span><b>3</b> Deploy (outside the portal)</span><i>→</i><span><b>4</b> Mark deployed</span>
+        <span><b>1</b> Request</span><ChevronRight /><span><b>2</b> Review</span><ChevronRight /><span><b>3</b> Deploy (outside the portal)</span><ChevronRight /><span><b>4</b> Mark deployed</span>
       </div>
       <div className="tabs">
         {seeRequests && <button className={tab === "requests" ? "active" : ""} onClick={() => setSp({})}>Requests</button>}
@@ -76,7 +77,7 @@ function RequestList({ openId, onOpen }: { openId: number | null; onOpen: (id: n
         </span>
         {seeAll && <label className="check"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Only mine</label>}
         <span className="spacer" />
-        {can("deployments.request") && <button className="btn primary" onClick={() => setForm("new")}>+ New deployment request</button>}
+        {can("deployments.request") && <button className="btn primary" onClick={() => setForm("new")}><Plus /> New deployment request</button>}
       </div>
       {error ? <div className="alert danger">Could not load deployment requests: {error}</div> : !loading && !data?.length ? (
         <div className="empty">{state === "open" ? "Nothing is waiting. " : "No requests here. "}
@@ -348,7 +349,7 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
         {r.client && <><dt>Client</dt><dd><ClientChip client={r.client} /></dd></>}
         {r.deployment_group_name && <><dt>Deployment group</dt><dd>{r.deployment_group_name}</dd></>}
         {r.release_group_name && <><dt>Release group</dt><dd>{r.release_group_name}</dd></>}
-        {r.github_release_url && <><dt>GitHub release</dt><dd><a href={r.github_release_url} target="_blank" rel="noopener noreferrer">{r.github_release_url} ↗</a></dd></>}
+        {r.github_release_url && <><dt>GitHub release</dt><dd><a href={r.github_release_url} target="_blank" rel="noopener noreferrer">{r.github_release_url} <ExternalLink size={12} /></a></dd></>}
         {r.image_tag && <><dt>Image tag</dt><dd className="mono">{r.image_tag}</dd></>}
         <dt>Requested by</dt><dd>{r.requested_by_name} · {fmtDate(r.created_at, true)}</dd>
         {r.reviewed_by_name && <><dt>Reviewed by</dt><dd>{r.reviewed_by_name} · {fmtDate(r.reviewed_at, true)}</dd></>}
@@ -361,7 +362,7 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
           <thead><tr><th>Part</th><th>Client</th><th>Server</th><th>Running now</th></tr></thead>
           <tbody>{r.targets.map((t) => (
             <tr key={t.id}><td>{t.component}</td><td>{t.client_name || "—"}</td><td>{t.server_name || "—"}</td>
-              <td className="mono">{t.current_version === r.requested_version ? <span className="badge ok">● {t.current_version}</span> : t.current_version}</td></tr>
+              <td className="mono">{t.current_version === r.requested_version ? <span className="badge ok"><StatusIcon tone="ok" /> {t.current_version}</span> : t.current_version}</td></tr>
           ))}</tbody>
         </table>
       </div>
@@ -399,7 +400,7 @@ function DeploymentGroups({ canEdit }: { canEdit: boolean }) {
       <div className="filters">
         <span className="small muted">Saved lists of places you deploy to together.</span>
         <span className="spacer" />
-        {canEdit && <button className="btn primary" onClick={() => setEditing("new")}>+ New deployment group</button>}
+        {canEdit && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> New deployment group</button>}
       </div>
       {!loading && !data?.length ? <div className="empty">No deployment groups yet.</div> : (
         <table className="tbl">

@@ -1,3 +1,7 @@
+import {
+  ArrowLeft, ArrowRight, CircleCheck, Download, ExternalLink, History as HistoryIcon, Link2, Package, Pencil, Plus,
+  Trash2, Undo2, X,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
@@ -6,7 +10,7 @@ import { api, download } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useDebounced, useLoad, useLookups } from "../lib/hooks";
 import type { Application, Client, Dependency, Deployment, Domain, History, Server } from "../lib/types";
-import { SERVICE_STYLE } from "../components/Architecture";
+import { SERVICE_STYLE, ServiceIcon } from "../components/Architecture";
 import { REQUEST_PERMS } from "./DeployRequests";
 
 interface Matrix {
@@ -76,8 +80,8 @@ function Deployments() {
         <select value={env} onChange={(e) => setEnv(e.target.value)}><option value="">All environments</option>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
         <select value={app} onChange={(e) => setApp(e.target.value)}><option value="">All applications</option>{apps?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
         <span className="spacer" />
-        <button className="btn" onClick={() => download("/deployments/export", params).catch((e) => toast(e.message, true))}>⇩ Export</button>
-        {can("versions.create") && <button className="btn primary" onClick={() => setAdding("new")}>+ Track installed version</button>}
+        <button className="btn" onClick={() => download("/deployments/export", params).catch((e) => toast(e.message, true))}><Download /> Export</button>
+        {can("versions.create") && <button className="btn primary" onClick={() => setAdding("new")}><Plus /> Track installed version</button>}
       </div>
       <div className="table-wrap">
         <table className="tbl">
@@ -88,8 +92,8 @@ function Deployments() {
                 <td>{d.server?.name || <span className="muted">—</span>}</td>
                 <td><ClientChip client={d.client} /></td>
                 <td><b>{d.application.name}</b></td>
-                <td>{d.component}{d.container_name && <div className="mono small">📦 {d.container_name}</div>}{d.image && <div className="mono small muted">{d.image}</div>}</td>
-                <td className="nowrap"><span className="badge" style={{ background: (SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other).color + "22", color: (SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other).color }}>{(SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other).icon} {d.service_type}</span>{d.port && <span className="mono small"> :{d.port}</span>}</td>
+                <td>{d.component}{d.container_name && <div className="mono small"><Package size={14} /> {d.container_name}</div>}{d.image && <div className="mono small muted">{d.image}</div>}</td>
+                <td className="nowrap"><span className="badge" style={{ background: (SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other).color + "22", color: (SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other).color }}><ServiceIcon type={d.service_type} /> {d.service_type}</span>{d.port && <span className="mono small"> :{d.port}</span>}</td>
                 <td className="mono"><b>{d.current_version}</b></td>
                 <td className="mono muted">{d.previous_version || "—"}</td>
                 <td><EnvBadge env={d.environment} /></td>
@@ -97,11 +101,11 @@ function Deployments() {
                 <td className="small">{d.updated_by_name || "—"}</td>
                 <td className="right nowrap">
                   {can("versions.update") && <button className="btn sm primary" onClick={() => setUpdating(d)}>Update version</button>}{" "}
-                  <button className="icon-btn" title="History" onClick={() => setHist(d)}>🕘</button>
-                  <button className="icon-btn" title="Connections to other services" onClick={() => setLinks(d)}>🔗</button>
-                  {can("versions.update") && d.previous_version && <button className="icon-btn" title="Roll back to previous" onClick={() => rollback(d)}>↶</button>}
-                  {can("versions.update") && <button className="icon-btn" title="Edit" onClick={() => setAdding(d)}>✎</button>}
-                  {can("versions.delete") && <button className="icon-btn" title="Remove" onClick={() => remove(d)}>🗑</button>}
+                  <button className="icon-btn" title="History" aria-label="History" onClick={() => setHist(d)}><HistoryIcon /></button>
+                  <button className="icon-btn" title="Connections to other services" aria-label="Connections" onClick={() => setLinks(d)}><Link2 /></button>
+                  {can("versions.update") && d.previous_version && <button className="icon-btn" title="Roll back to previous" aria-label="Roll back" onClick={() => rollback(d)}><Undo2 /></button>}
+                  {can("versions.update") && <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => setAdding(d)}><Pencil /></button>}
+                  {can("versions.delete") && <button className="icon-btn" title="Remove" aria-label="Remove" onClick={() => remove(d)}><Trash2 /></button>}
                 </td>
               </tr>
             ))}
@@ -206,7 +210,7 @@ function DeploymentForm({ initial, apps, onClose, onSaved }: { initial: Deployme
         <Field label="Current version (or -)" required><input className="mono" required value={f.current_version} onChange={(e) => set("current_version", e.target.value)} placeholder="v3.33.4" /></Field>
         <Field label="Image"><input className="mono" value={f.image} onChange={(e) => set("image", e.target.value)} /></Field>
         <Field label="Service type">
-          <select value={f.service_type} onChange={(e) => set("service_type", e.target.value)}>{Object.entries(SERVICE_STYLE).map(([k, v]) => <option key={k} value={k}>{v.icon} {v.label}</option>)}</select>
+          <select value={f.service_type} onChange={(e) => set("service_type", e.target.value)}>{Object.entries(SERVICE_STYLE).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
         </Field>
         <Field label="Port"><input type="number" min={1} max={65535} value={f.port} onChange={(e) => set("port", e.target.value)} /></Field>
         <Field label="Protocol"><input value={f.protocol} onChange={(e) => set("protocol", e.target.value)} placeholder="HTTP, TCP, AMQP…" /></Field>
@@ -251,7 +255,7 @@ function MatrixView() {
             ))}
           </tbody>
         </table>
-        {!rows.length && <Empty>{onlyDrift ? "No drift — every component runs the same version everywhere ✓" : "No installed versions tracked yet."}</Empty>}
+        {!rows.length && <Empty>{onlyDrift ? <><CircleCheck className="ok-text" /> No drift — every component runs the same version everywhere</> : "No installed versions tracked yet."}</Empty>}
       </div>
     </div>
   );
@@ -278,7 +282,7 @@ function HistoryTable({ deploymentId, q }: { deploymentId?: number; q?: string }
                     ? <Link to={`/deployments?request=${h.deployment_request_id}`}>Deployment request #{h.deployment_request_id}</Link>
                     : <>Deployment request{h.deployment_request_id ? ` #${h.deployment_request_id}` : ""}</>
                   : <span className="muted">Manual</span>}
-                {h.github_url && <div><a href={h.github_url} target="_blank" rel="noopener noreferrer">GitHub release ↗</a></div>}
+                {h.github_url && <div><a href={h.github_url} target="_blank" rel="noopener noreferrer">GitHub release <ExternalLink size={12} /></a></div>}
               </td>
               <td className="small">{h.changed_by}</td>
               <td className="small muted" style={{ maxWidth: 260 }}>{h.notes}</td>
@@ -331,7 +335,7 @@ function Applications() {
 
   return (
     <div className="card">
-      <div className="filters"><span className="spacer" />{can("versions.create") && <button className="btn primary" onClick={() => open("new")}>+ Add application</button>}</div>
+      <div className="filters"><span className="spacer" />{can("versions.create") && <button className="btn primary" onClick={() => open("new")}><Plus /> Add application</button>}</div>
       <table className="tbl">
         <thead><tr><th>Application</th><th>Category</th><th>Description</th><th>Repository</th><th>Installed</th><th /></tr></thead>
         <tbody>
@@ -341,8 +345,8 @@ function Applications() {
               <td className="small">{a.repository_url && <a href={a.repository_url} target="_blank" rel="noreferrer noopener">{a.repository_url}</a>}</td>
               <td>{a.deployment_count}</td>
               <td className="right">
-                {can("versions.update") && <button className="icon-btn" onClick={() => open(a)}>✎</button>}
-                {can("versions.delete") && <button className="icon-btn" onClick={() => remove(a)}>🗑</button>}
+                {can("versions.update") && <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => open(a)}><Pencil /></button>}
+                {can("versions.delete") && <button className="icon-btn" title="Delete" aria-label="Delete" onClick={() => remove(a)}><Trash2 /></button>}
               </td>
             </tr>
           ))}
@@ -382,11 +386,11 @@ function Connections({ d, all, onClose }: { d: Deployment; all: Deployment[]; on
   };
   const del = (id: number) => api.del(`/service-dependencies/${id}`).then(reload).catch((e) => toast(e.message, true));
   return (
-    <Modal wide title={`🔗 Connections — ${d.application.name} / ${d.component}`} onClose={onClose}>
+    <Modal wide title={<><Link2 /> Connections — {d.application.name} / {d.component}</>} onClose={onClose}>
       <h3>This service connects to</h3>
       {out.length ? out.map((x) => (
-        <div key={x.id} className="row" style={{ marginBottom: 6 }}>→ <b>{label(x.to_service_id)}</b> <span className="mono small muted">{x.protocol} {x.port ? `:${x.port}` : ""}</span><span className="spacer" />
-          {can("versions.update") && <button className="icon-btn" onClick={() => del(x.id)}>✕</button>}</div>
+        <div key={x.id} className="row" style={{ marginBottom: 6 }}><ArrowRight /> <b>{label(x.to_service_id)}</b> <span className="mono small muted">{x.protocol} {x.port ? `:${x.port}` : ""}</span><span className="spacer" />
+          {can("versions.update") && <button className="icon-btn" title="Remove connection" aria-label="Remove connection" onClick={() => del(x.id)}><X /></button>}</div>
       )) : <p className="muted small">Nothing yet.</p>}
       {can("versions.update") && (
         <div className="row wrap" style={{ marginTop: 8 }}>
@@ -400,7 +404,7 @@ function Connections({ d, all, onClose }: { d: Deployment; all: Deployment[]; on
         </div>
       )}
       <h3 style={{ marginTop: 18 }}>Used by</h3>
-      {inc.length ? inc.map((x) => <div key={x.id} className="small" style={{ marginBottom: 4 }}>← <b>{label(x.from_service_id)}</b> <span className="mono muted">{x.protocol} {x.port ? `:${x.port}` : ""}</span></div>) : <p className="muted small">No other service depends on this one.</p>}
+      {inc.length ? inc.map((x) => <div key={x.id} className="small" style={{ marginBottom: 4 }}><ArrowLeft size={14} /> <b>{label(x.from_service_id)}</b> <span className="mono muted">{x.protocol} {x.port ? `:${x.port}` : ""}</span></div>) : <p className="muted small">No other service depends on this one.</p>}
       <p className="small muted">Connections appear as animated arrows in the client's architecture diagram.</p>
     </Modal>
   );

@@ -1,3 +1,4 @@
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { Fragment, useState } from "react";
 import { PageHead } from "../components/Layout";
 import { Field, Modal, useUi } from "../components/ui";
@@ -25,7 +26,7 @@ export function Roles() {
   return (
     <>
       <PageHead title="Roles & Permissions" sub="Roles bundle permissions; individual users can still get custom allow/deny overrides.">
-        {manage && <button className="btn primary" onClick={() => setEditing("new")}>+ New role</button>}
+        {manage && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> New role</button>}
       </PageHead>
       <div className="card table-wrap">
         <table className="tbl perm-grid">
@@ -34,7 +35,7 @@ export function Roles() {
               <th key={r.id} style={{ minWidth: 110 }}>
                 <div>{r.name}</div>
                 <div className="small muted" style={{ textTransform: "none", fontWeight: 400 }}>{r.user_count} user{r.user_count === 1 ? "" : "s"}</div>
-                {manage && r.name !== "Super Admin" && <div><button className="icon-btn" onClick={() => setEditing(r)}>✎</button>{!r.is_system && <button className="icon-btn" onClick={() => remove(r)}>🗑</button>}</div>}
+                {manage && r.name !== "Super Admin" && <div><button className="icon-btn" title="Edit role" aria-label="Edit role" onClick={() => setEditing(r)}><Pencil /></button>{!r.is_system && <button className="icon-btn" title="Delete role" aria-label="Delete role" onClick={() => remove(r)}><Trash2 /></button>}</div>}
               </th>
             ))}</tr>
           </thead>
@@ -45,7 +46,7 @@ export function Roles() {
                 {perms.filter((p) => p.module === m).map((p) => (
                   <tr key={p.code}>
                     <td><span>{actionLabel(p.action)}</span> <span className="small muted">— {p.description}</span></td>
-                    {roles.map((r) => <td key={r.id}>{r.permissions.includes(p.code) ? <span style={{ color: "var(--ok)", fontWeight: 700 }}>✓</span> : <span className="muted">·</span>}</td>)}
+                    {roles.map((r) => <td key={r.id}>{r.permissions.includes(p.code) ? <Check className="ok-text" aria-label="allowed" /> : <span className="muted">·</span>}</td>)}
                   </tr>
                 ))}
               </Fragment>

@@ -1,3 +1,4 @@
+import { Check, KeyRound, LockOpen, Pencil, Plus, ShieldOff, Trash2, X } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { PageHead } from "../components/Layout";
 import { GeneratorModal, StrengthMeter } from "../components/PasswordGenerator";
@@ -60,7 +61,7 @@ export function Users() {
   return (
     <>
       <PageHead title="User Management" sub="Logins, roles, custom permissions and environment access">
-        {can("users.create") && tab === "users" && <button className="btn primary" onClick={() => setEditing("new")}>+ Add User</button>}
+        {can("users.create") && tab === "users" && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> Add User</button>}
       </PageHead>
       <div className="tabs">
         <button className={tab === "users" ? "active" : ""} onClick={() => setTab("users")}>Users</button>
@@ -88,12 +89,12 @@ export function Users() {
                     <td className="small" title={u.last_login_ip || ""}>{timeAgo(u.last_login_at)}</td>
                     <td className="right nowrap">
                       {can("users.update") && <>
-                        <button className="icon-btn" title="Edit access" onClick={() => setEditing(u)}>✎</button>
-                        <button className="icon-btn" title="Reset password" onClick={() => setResetting(u)}>🔑</button>
-                        {u.locked && <button className="icon-btn" title="Unlock" onClick={() => act(u, "unlock")}>🔓</button>}
-                        {u.totp_enabled && <button className="icon-btn" title="Reset 2FA" onClick={() => act(u, "reset-mfa")}>📵</button>}
+                        <button className="icon-btn" title="Edit access" aria-label="Edit access" onClick={() => setEditing(u)}><Pencil /></button>
+                        <button className="icon-btn" title="Reset password" aria-label="Reset password" onClick={() => setResetting(u)}><KeyRound /></button>
+                        {u.locked && <button className="icon-btn" title="Unlock" aria-label="Unlock" onClick={() => act(u, "unlock")}><LockOpen /></button>}
+                        {u.totp_enabled && <button className="icon-btn" title="Reset 2FA" aria-label="Reset 2FA" onClick={() => act(u, "reset-mfa")}><ShieldOff /></button>}
                       </>}
-                      {can("users.delete") && u.id !== me?.id && <button className="icon-btn" title="Delete" onClick={() => act(u, "delete")}>🗑</button>}
+                      {can("users.delete") && u.id !== me?.id && <button className="icon-btn" title="Delete" aria-label="Delete" onClick={() => act(u, "delete")}><Trash2 /></button>}
                     </td>
                   </tr>
                 ))}
@@ -155,7 +156,7 @@ function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
     <Modal title={`Reset password — ${user.username}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" form="rp">Reset</button></>}>
       <form id="rp" className="grid" style={{ gap: 12 }} onSubmit={submit}>
         <Field label="New password" required>
-          <div className="input-group"><input className="mono" required value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" /><button type="button" className="btn" onClick={() => setGen(true)}>🔑 Generate</button></div>
+          <div className="input-group"><input className="mono" required value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" /><button type="button" className="btn" onClick={() => setGen(true)}><KeyRound /> Generate</button></div>
           <StrengthMeter value={pw} />
         </Field>
         <label className="check"><input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Require change at next login</label>
@@ -215,7 +216,7 @@ function UserForm({ initial, onClose, onSaved }: { initial: User | null; onClose
         <Field label="Username" required><input required disabled={!!initial} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} pattern="[a-zA-Z0-9._\-]+" autoComplete="off" /></Field>
         {!initial ? (
           <Field label="Initial password" required>
-            <div className="input-group"><input className="mono" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" /><button type="button" className="btn" onClick={() => setGen(true)}>🔑</button></div>
+            <div className="input-group"><input className="mono" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" /><button type="button" className="btn" onClick={() => setGen(true)} title="Generate password" aria-label="Generate password"><KeyRound /></button></div>
             <StrengthMeter value={f.password} />
           </Field>
         ) : <div />}
@@ -254,7 +255,7 @@ function UserForm({ initial, onClose, onSaved }: { initial: User | null; onClose
           <p className="small muted" style={{ margin: 0 }}>Servers, credentials and deployments outside these environments are completely hidden from the user.</p>
         </div>
 
-        <div className="form-section">Permissions — click a cell to cycle: inherited from role → ✓ allow → ✗ deny</div>
+        <div className="form-section">Permissions — click a cell to cycle: inherited from role → allow → deny</div>
         {g && (
           <div className="full table-wrap card">
             <table className="tbl perm-grid">
@@ -272,7 +273,7 @@ function UserForm({ initial, onClose, onSaved }: { initial: User | null; onClose
                         <td key={a}>
                           <button type="button" onClick={() => cycle(code)} title={g.byKey.get(code)!.description + (o ? (o.granted ? " — custom allow" : " — custom deny") : " — from role")}
                             className={`badge ${o ? (o.granted ? "ok" : "danger") : on ? "primary" : "gray"}`} style={{ cursor: "pointer", minWidth: 34, justifyContent: "center", outline: o ? "2px solid currentColor" : undefined }}>
-                            {on ? "✓" : "✗"}
+                            {on ? <Check aria-label="allowed" /> : <X aria-label="not allowed" />}
                           </button>
                         </td>
                       );
@@ -284,7 +285,7 @@ function UserForm({ initial, onClose, onSaved }: { initial: User | null; onClose
           </div>
         )}
         <p className="full small muted" style={{ margin: 0 }}>
-          <span className="badge primary">✓</span> from role · <span className="badge ok" style={{ outline: "2px solid currentColor" }}>✓</span> custom allow · <span className="badge danger" style={{ outline: "2px solid currentColor" }}>✗</span> custom deny. "View Password" is separate from "View" — users can list credentials without ever seeing a password.
+          <span className="badge primary"><Check /></span> from role · <span className="badge ok" style={{ outline: "2px solid currentColor" }}><Check /></span> custom allow · <span className="badge danger" style={{ outline: "2px solid currentColor" }}><X /></span> custom deny. "View Password" is separate from "View" — users can list credentials without ever seeing a password.
         </p>
       </form>
       {gen && <GeneratorModal onClose={() => setGen(false)} onUse={(pw) => setF((p) => ({ ...p, password: pw }))} />}

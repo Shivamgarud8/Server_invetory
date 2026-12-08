@@ -1,8 +1,9 @@
 /** Release groups: is every member of a group on the same version? One table per group. */
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { PageHead } from "../components/Layout";
 import { GroupEditor, MemberChips } from "../components/groups";
-import { EnvBadge, useUi } from "../components/ui";
+import { EnvBadge, StatusIcon, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
@@ -23,7 +24,7 @@ export function Releases() {
   return (
     <>
       <PageHead title="Release groups" sub="Check that a set of clients or servers all run the same version.">
-        {canEdit && <button className="btn primary" onClick={() => setEditing("new")}>+ New release group</button>}
+        {canEdit && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> New release group</button>}
       </PageHead>
       <div className="legend-row small muted">
         <span><span className="dot ok" /> All the same</span>
@@ -34,7 +35,7 @@ export function Releases() {
         <div className="card empty">
           <p><b>No release groups yet.</b></p>
           <p>Make one for clients that should always be on the same release, for example all retail clients.</p>
-          {canEdit && <button className="btn primary" onClick={() => setEditing("new")}>+ New release group</button>}
+          {canEdit && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> New release group</button>}
         </div>
       )}
       <div className="grid">
@@ -54,8 +55,8 @@ function GroupCard({ group, canEdit, onEdit, onDelete }: { group: TargetGroup; c
         <h2>{group.name}</h2>
         {group.environment && <EnvBadge env={group.environment} />}
         {c && (c.columns.length === 0 ? <span className="badge gray">Nothing tracked yet</span>
-          : c.mismatches ? <span className="badge warn">▲ {c.mismatches} out of step</span>
-            : <span className="badge ok">● All the same</span>)}
+          : c.mismatches ? <span className="badge warn"><StatusIcon tone="warn" /> {c.mismatches} out of step</span>
+            : <span className="badge ok"><StatusIcon tone="ok" /> All the same</span>)}
         <span className="spacer" />
         {canEdit && <><button className="btn sm" onClick={onEdit}>Edit</button><button className="btn sm danger" onClick={onDelete}>Delete</button></>}
       </div>
@@ -85,7 +86,7 @@ function GroupCard({ group, canEdit, onEdit, onDelete }: { group: TargetGroup; c
                     if (!cell.versions.length) return <td key={i}><span className="muted">—</span></td>;
                     return <td key={i}>{cell.versions.map((v) => {
                       const off = col.state === "mismatch" && v !== col.expected;
-                      return <span key={v} className={`ver ${off ? "old" : ""}`} title={off ? `Others run ${col.expected}` : "Same as the others"}>{off ? "▲ " : ""}{v}</span>;
+                      return <span key={v} className={`ver ${off ? "old" : ""}`} title={off ? `Others run ${col.expected}` : "Same as the others"}>{off && <><StatusIcon tone="warn" />{" "}</>}{v}</span>;
                     })}</td>;
                   })}
                 </tr>

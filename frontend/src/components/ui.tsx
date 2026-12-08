@@ -1,3 +1,4 @@
+import { Check, CircleCheck, CircleHelp, OctagonX, TriangleAlert, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Environment, Tag } from "../lib/types";
 
@@ -69,7 +70,7 @@ export function Modal({ title, children, footer, onClose, wide }: {
         <div className="modal-head">
           <h2>{title}</h2>
           <span className="spacer" />
-          <button className="icon-btn" onClick={onClose} aria-label="Close">✕</button>
+          <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close"><X /></button>
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
@@ -100,14 +101,22 @@ export function StatusBadge({ status }: { status: string }) {
   return <span className={`badge ${cls}`}>{status}</span>;
 }
 
-const HEALTH_STYLE: Record<string, [string, string]> = {
-  healthy: ["ok", "●"], warning: ["warn", "▲"], critical: ["danger", "■"], offline: ["danger", "■"], unknown: ["gray", "?"],
-};
+/** Status tone: green = ok, yellow = warning, red = problem, grey = unknown / not checked. */
+export type Tone = "ok" | "warn" | "danger" | "gray";
+const TONE_ICON = { ok: CircleCheck, warn: TriangleAlert, danger: OctagonX, gray: CircleHelp } as const;
+
+/** The small mark that goes with a status colour (tick, triangle, octagon, question mark). */
+export function StatusIcon({ tone, size = 12 }: { tone: Tone; size?: number }) {
+  const C = TONE_ICON[tone];
+  return <C size={size} />;
+}
+
+const HEALTH_TONE: Record<string, Tone> = { healthy: "ok", warning: "warn", critical: "danger", offline: "danger", unknown: "gray" };
 
 export function HealthBadge({ status, detail, at }: { status: string; detail?: string | null; at?: string | null }) {
-  const [cls, icon] = HEALTH_STYLE[status] || HEALTH_STYLE.unknown;
+  const tone = HEALTH_TONE[status] || "gray";
   const title = [detail, at ? `checked ${new Date(at).toLocaleString()}` : null].filter(Boolean).join(" · ");
-  return <span className={`badge ${cls}`} title={title || "Not checked yet"}>{icon} {status}</span>;
+  return <span className={`badge ${tone}`} title={title || "Not checked yet"}><StatusIcon tone={tone} /> {status}</span>;
 }
 
 export function ClientChip({ client }: { client: { name: string; color: string } | null | undefined }) {
@@ -144,7 +153,7 @@ export function ChipPicker<T extends string | number>({ options, value, onChange
           <button type="button" key={String(o.value)} className="badge tag" aria-pressed={on}
             onClick={() => onChange(on ? value.filter((x) => x !== o.value) : [...value, o.value])}
             style={{ cursor: "pointer", padding: "4px 10px", color: on ? "var(--panel)" : c, background: on ? c : "transparent", borderColor: c }}>
-            {on ? "✓ " : ""}{o.label}
+            {on && <Check />}{o.label}
           </button>
         );
       })}
@@ -161,7 +170,7 @@ export function TagPicker({ all, value, onChange }: { all: Tag[]; value: number[
         return (
           <button type="button" key={t.id} className="badge tag" onClick={() => onChange(on ? value.filter((x) => x !== t.id) : [...value, t.id])}
             style={{ cursor: "pointer", color: on ? "#fff" : t.color, background: on ? t.color : "transparent", borderColor: t.color, padding: "4px 10px" }}>
-            {on ? "✓ " : ""}{t.name}
+            {on && <Check />}{t.name}
           </button>
         );
       })}

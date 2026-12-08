@@ -1,8 +1,9 @@
+import { ArrowLeft, FileJson } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { SecretCell } from "../components/SecretCell";
-import { ClientChip, ClientChips, Empty, EnvBadge, HealthBadge, RoleChips, SharedBadge, StatusBadge, TagChips, fmtDate, timeAgo, useUi } from "../components/ui";
+import { ClientChip, ClientChips, Empty, EnvBadge, HealthBadge, RoleChips, SharedBadge, StatusBadge, StatusIcon, TagChips, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
@@ -44,13 +45,13 @@ export function ServerDetail() {
   return (
     <>
       <PageHead title={s.name} sub={<span className="row wrap"><ClientChips clients={s.clients} /><SharedBadge shared={s.shared} count={s.clients.length} /><EnvBadge env={s.environment} /> <StatusBadge status={s.status} /> <HealthBadge status={s.health_status} detail={s.health_detail} at={s.health_checked_at} /> <RoleChips roles={s.roles} names={roleNames} /> <span>{s.server_type}</span> <TagChips tags={s.tags} /></span>}>
-        <Link to="/servers" className="btn">← Servers</Link>
+        <Link to="/servers" className="btn"><ArrowLeft /> Servers</Link>
         <ExtLink href={grafanaServerUrl(links, s)}>Grafana</ExtLink>
         <button className="btn" onClick={() => {
           const { id: _id, created_at: _c, updated_at: _u, credential_count: _cc, deployment_count: _dc, health_status: _h, health_detail: _hd, health_checked_at: _hc, ...rest } = s;
           const blob = new Blob([JSON.stringify({ ...rest, environment: s.environment.name, clients: s.clients.map((c) => c.name), tags: s.tags.map((t) => t.name) }, null, 2)], { type: "application/json" });
           const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${s.name}.json`; a.click();
-        }}>{"{ }"} Export JSON</button>
+        }}><FileJson /> Export JSON</button>
         {can("servers.delete") && <button className="btn danger" onClick={remove}>Delete</button>}
         {can("servers.update") && <button className="btn primary" onClick={() => setEditing(true)}>Edit</button>}
       </PageHead>
@@ -267,7 +268,7 @@ function ServerMetricsPanel({ server }: { server: Server }) {
                 <thead><tr><th>Container</th><th>CPU</th><th>Memory</th><th>Last seen</th></tr></thead>
                 <tbody>{data.containers.map((c) => (
                   <tr key={c.name}><td className="mono">{c.name}</td><td>{fmtPct(c.cpu_pct)}</td><td>{fmtBytes(c.mem_bytes)}</td>
-                    <td className="small">{c.last_seen_s == null ? "—" : c.last_seen_s < 120 ? <span className="badge ok">● running</span> : <span className="badge warn">▲ {fmtDuration(c.last_seen_s)} ago</span>}</td></tr>
+                    <td className="small">{c.last_seen_s == null ? "—" : c.last_seen_s < 120 ? <span className="badge ok"><StatusIcon tone="ok" /> running</span> : <span className="badge warn"><StatusIcon tone="warn" /> {fmtDuration(c.last_seen_s)} ago</span>}</td></tr>
                 ))}</tbody>
               </table>
             </div>

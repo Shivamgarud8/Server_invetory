@@ -1,3 +1,4 @@
+import { LucideProvider } from "lucide-react";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
@@ -81,14 +82,17 @@ function App() {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <ThemeProvider>
-        <UiProvider>
-          <AuthProvider>
-            <App />
-          </AuthProvider>
-        </UiProvider>
-      </ThemeProvider>
-    </BrowserRouter>
+    {/* One icon set (lucide): 16px in text and buttons, colour follows the text */}
+    <LucideProvider size={16} strokeWidth={2}>
+      <BrowserRouter>
+        <ThemeProvider>
+          <UiProvider>
+            <AuthProvider>
+              <App />
+            </AuthProvider>
+          </UiProvider>
+        </ThemeProvider>
+      </BrowserRouter>
+    </LucideProvider>
   </React.StrictMode>,
 );

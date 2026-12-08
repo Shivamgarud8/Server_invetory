@@ -1,3 +1,4 @@
+import { Copy, Eye, EyeOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -54,8 +55,9 @@ export function SecretCell({ credentialId, hasSecret }: { credentialId: number; 
   return (
     <span className="secret" onClick={(e) => e.stopPropagation()}>
       <span className={`val ${shown !== null ? "shown" : ""}`}>{shown ?? "••••••••••"}</span>
-      <button className="icon-btn" disabled={busy} onClick={toggle} title={shown !== null ? "Hide" : "Show password"}>{shown !== null ? "🙈" : "👁"}</button>
-      <button className="icon-btn" disabled={busy} onClick={copy} title="Copy password">⧉</button>
+      <button className="icon-btn" disabled={busy} onClick={toggle} title={shown !== null ? "Hide" : "Show password"}
+        aria-label={shown !== null ? "Hide password" : "Show password"}>{shown !== null ? <EyeOff /> : <Eye />}</button>
+      <button className="icon-btn" disabled={busy} onClick={copy} title="Copy password" aria-label="Copy password"><Copy /></button>
     </span>
   );
 }

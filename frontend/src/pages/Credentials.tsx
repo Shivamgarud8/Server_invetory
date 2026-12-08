@@ -1,3 +1,6 @@
+import {
+  ArrowLeft, CircleCheck, Copy, Download, Eye, EyeOff, History, Hourglass, KeyRound, Package, Pencil, Plus, Trash2,
+} from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
@@ -50,8 +53,8 @@ export function Credentials({ clientId, embedded }: { clientId?: number; embedde
 
   const actions = (
     <>
-      {can("credentials.export") && <button className="btn" onClick={() => download("/credentials/export", params).catch((e) => toast(e.message, true))}>⇩ Export CSV</button>}
-      {can("credentials.create") && <button className="btn primary" onClick={() => setEditing("new")}>+ Add Credential</button>}
+      {can("credentials.export") && <button className="btn" onClick={() => download("/credentials/export", params).catch((e) => toast(e.message, true))}><Download /> Export CSV</button>}
+      {can("credentials.create") && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> Add Credential</button>}
     </>
   );
 
@@ -84,18 +87,18 @@ export function Credentials({ clientId, embedded }: { clientId?: number; embedde
                   <td><EnvBadge env={c.environment} /></td>
                   <td><span className="badge gray">{c.credential_type.name}</span></td>
                   <td className="small">{c.server ? <Link to={`/servers/${c.server.id}`} onClick={(e) => e.stopPropagation()}>{c.server.name}</Link> : null}
-                    {c.linked_service && <div className="muted">📦 {c.linked_service.label}</div>}
+                    {c.linked_service && <div className="muted"><Package size={14} /> {c.linked_service.label}</div>}
                     <div className="mono muted">{c.host}{c.port ? `:${c.port}` : ""}</div></td>
                   <td className="mono">{c.username || <span className="muted">—</span>}</td>
                   <td><SecretCell credentialId={c.id} hasSecret={c.has_secret} /></td>
-                  <td className="small muted nowrap" title={c.last_change_reason || ""}>{timeAgo(c.password_changed_at)}{c.history_count > 0 && <div>🕘 {c.history_count} previous</div>}</td>
+                  <td className="small muted nowrap" title={c.last_change_reason || ""}>{timeAgo(c.password_changed_at)}{c.history_count > 0 && <div><History size={14} /> {c.history_count} previous</div>}</td>
                   <td><RotationBadge c={c} /></td>
                   <td><StatusBadge status={c.status} /><ExpiryBadge date={c.expires_at} /></td>
                   <td className="right nowrap" onClick={(e) => e.stopPropagation()}>
-                    {c.pending_verification && can("credentials.update") && <button className="icon-btn" title="Confirm the new password works on the target" onClick={() => verify(c)}>✅</button>}
-                    {can("credentials.update") && <button className="icon-btn key-btn" title="Generate & assign a new password" onClick={() => setRotating(c)}>🔑</button>}
-                    {can("credentials.update") && <button className="icon-btn" title="Edit" onClick={() => setEditing(c)}>✎</button>}
-                    {can("credentials.delete") && <button className="icon-btn" title="Delete" onClick={() => remove(c)}>🗑</button>}
+                    {c.pending_verification && can("credentials.update") && <button className="icon-btn" title="Confirm the new password works on the target" aria-label="Confirm the new password works" onClick={() => verify(c)}><CircleCheck className="ok-text" /></button>}
+                    {can("credentials.update") && <button className="icon-btn" title="Generate & assign a new password" aria-label="New password" onClick={() => setRotating(c)}><KeyRound /></button>}
+                    {can("credentials.update") && <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => setEditing(c)}><Pencil /></button>}
+                    {can("credentials.delete") && <button className="icon-btn" title="Delete" aria-label="Delete" onClick={() => remove(c)}><Trash2 /></button>}
                   </td>
                 </tr>
               ))}
@@ -109,7 +112,7 @@ export function Credentials({ clientId, embedded }: { clientId?: number; embedde
         <Modal wide title={viewing.name} onClose={() => setViewing(null)} footer={<>
           {can("credentials.delete") && <button className="btn danger" onClick={() => remove(viewing)}>Delete</button>}
           <span className="spacer" />
-          {can("credentials.update") && <button className="btn" onClick={() => { setRotating(viewing); setViewing(null); }}>🔑 New password</button>}
+          {can("credentials.update") && <button className="btn" onClick={() => { setRotating(viewing); setViewing(null); }}><KeyRound /> New password</button>}
           {can("credentials.update") && <button className="btn primary" onClick={() => { setEditing(viewing); setViewing(null); }}>Edit</button>}
         </>}>
           <CredentialDetail c={viewing} />
@@ -123,7 +126,7 @@ export function Credentials({ clientId, embedded }: { clientId?: number; embedde
 }
 
 function RotationBadge({ c }: { c: Credential }) {
-  if (c.pending_verification) return <span className="badge warn" title="Changed in the portal — confirm it was changed on the target">⏳ verify</span>;
+  if (c.pending_verification) return <span className="badge warn" title="Changed in the portal — confirm it was changed on the target"><Hourglass /> verify</span>;
   if (c.rotation_policy !== "periodic") return <span className="badge gray">static</span>;
   const d = daysUntil(c.next_rotation_at);
   if (d === null) return <span className="badge gray">every {c.rotation_interval_days}d</span>;
@@ -152,9 +155,9 @@ function RotateModal({ c, onClose, onDone }: { c: Credential; onClose: () => voi
     }
   };
   return (
-    <Modal wide title={<span>🔑 New password — {c.name}</span>} onClose={onClose}
+    <Modal wide title={<><KeyRound /> New password — {c.name}</>} onClose={onClose}
       footer={step === "confirm" ? <>
-        <button className="btn" onClick={() => setStep("generate")}>← Back</button>
+        <button className="btn" onClick={() => setStep("generate")}><ArrowLeft /> Back</button>
         <button className="btn primary" disabled={busy || !reason.trim()} onClick={assign}>{busy ? "Saving…" : "Assign password"}</button>
       </> : undefined}>
       {step === "generate" ? (
@@ -166,7 +169,7 @@ function RotateModal({ c, onClose, onDone }: { c: Credential; onClose: () => voi
           <Field label="Reason for change" required><input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Scheduled rotation / staff change / suspected exposure" /></Field>
           <div className="alert warn">
             This updates the password <b>stored in the portal</b> only. Change it on <b>{c.server?.name || c.host || "the target system"}</b> too,
-            then click ✅ in the list to confirm it works. The current password is kept in the encrypted history (last 5 versions).
+            then click the green tick in the list to confirm it works. The current password is kept in the encrypted history (last 5 versions).
           </div>
         </div>
       )}
@@ -195,7 +198,7 @@ function PasswordHistory({ c }: { c: Credential }) {
   };
   return (
     <div style={{ marginTop: 18 }}>
-      <h3>🕘 Password history <span className="muted small">(last 5 versions · newest first)</span></h3>
+      <h3><History /> Password history <span className="muted small">(last 5 versions · newest first)</span></h3>
       <div className="timeline">
         <div className="timeline-item current">
           <b>Current password</b> <span className="muted small">set {fmtDate(c.password_changed_at, true)}{c.last_change_reason ? ` · ${c.last_change_reason}` : ""}</span>
@@ -229,7 +232,7 @@ function PasswordHistory({ c }: { c: Credential }) {
 function CopyBtn({ value }: { value: string | null }) {
   const { toast } = useUi();
   if (!value) return null;
-  return <button className="icon-btn" title="Copy" onClick={() => copyText(value, 0).then(() => toast("Copied"))}>⧉</button>;
+  return <button className="icon-btn" title="Copy" aria-label="Copy" onClick={() => copyText(value, 0).then(() => toast("Copied"))}><Copy /></button>;
 }
 
 function CredentialDetail({ c }: { c: Credential }) {
@@ -379,8 +382,8 @@ function CredentialForm({ initial, defaultClientId, onClose, onSaved }: { initia
             <>
               <div className="input-group">
                 <input className="mono" type={showPw ? "text" : "password"} value={f.password} onChange={(e) => set("password", e.target.value)} autoComplete="new-password" placeholder="Enter or generate" />
-                <button type="button" className="btn" onClick={() => setShowPw(!showPw)} title="Show/hide">{showPw ? "🙈" : "👁"}</button>
-                <button type="button" className="btn" onClick={() => setGen(true)}>🔑 Generate</button>
+                <button type="button" className="btn" onClick={() => setShowPw(!showPw)} title="Show/hide" aria-label={showPw ? "Hide password" : "Show password"}>{showPw ? <EyeOff /> : <Eye />}</button>
+                <button type="button" className="btn" onClick={() => setGen(true)}><KeyRound /> Generate</button>
               </div>
               <StrengthMeter value={f.password} />
             </>

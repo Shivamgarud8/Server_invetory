@@ -1,3 +1,4 @@
+import { ArchiveRestore, Camera, Check, Download, FileText, History, Lock, LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import { PageHead } from "../components/Layout";
 import { Empty, Field, Modal, fmtDate, timeAgo, useUi } from "../components/ui";
@@ -42,19 +43,19 @@ export function Backup() {
       <PageHead title="Backup & Disaster Recovery" sub="If this server is lost, these files let you rebuild the whole inventory and architecture on a new one" />
       <div className="grid grid-3" style={{ marginBottom: 16 }}>
         <div className="card card-pad grid" style={{ gap: 10, alignContent: "start" }}>
-          <h2 style={{ margin: 0 }}>📄 Inventory JSON</h2>
+          <h2 style={{ margin: 0 }}><FileText /> Inventory JSON</h2>
           <p className="small muted" style={{ margin: 0 }}>Clients, servers, IPs, domains, services, connections, architecture layouts, credential <b>metadata</b>, rotation policies and change history. <b>No passwords.</b> Includes manifest, format version and SHA-256 checksum.</p>
-          <div><button className="btn primary" onClick={() => download("/backup/inventory").catch((e) => toast(e.message, true))}>⇩ Download inventory</button></div>
+          <div><button className="btn primary" onClick={() => download("/backup/inventory").catch((e) => toast(e.message, true))}><Download /> Download inventory</button></div>
         </div>
         <div className="card card-pad grid" style={{ gap: 10, alignContent: "start" }}>
-          <h2 style={{ margin: 0 }}>🔒 Encrypted recovery bundle</h2>
+          <h2 style={{ margin: 0 }}><Lock /> Encrypted recovery bundle</h2>
           <p className="small muted" style={{ margin: 0 }}>Everything above <b>plus current passwords</b>, encrypted with AES-256-GCM using a passphrase you choose (scrypt). Without the passphrase the file is useless — store them separately.</p>
-          <div><button className="btn" disabled={!can("backup.export_secrets")} onClick={() => setBundleOpen(true)} title={can("backup.export_secrets") ? "" : "Needs the backup.export_secrets permission"}>🔐 Create recovery bundle</button></div>
+          <div><button className="btn" disabled={!can("backup.export_secrets")} onClick={() => setBundleOpen(true)} title={can("backup.export_secrets") ? "" : "Needs the backup.export_secrets permission"}><LockKeyhole /> Create recovery bundle</button></div>
         </div>
         <div className="card card-pad grid" style={{ gap: 10, alignContent: "start" }}>
-          <h2 style={{ margin: 0 }}>🕘 Automatic snapshots</h2>
+          <h2 style={{ margin: 0 }}><History /> Automatic snapshots</h2>
           <p className="small muted" style={{ margin: 0 }}>The scheduler saves an inventory snapshot every day (and before every restore). Last 30 are kept in the database. For the application itself also run <span className="mono">scripts/backup.sh</span> (database dump) and keep a copy of <span className="mono">.env</span>.</p>
-          <div><button className="btn" onClick={snapNow}>📸 Snapshot now</button></div>
+          <div><button className="btn" onClick={snapNow}><Camera /> Snapshot now</button></div>
         </div>
       </div>
 
@@ -72,7 +73,7 @@ export function Backup() {
                 <td className="small">{s.summary ? `${s.summary.clients ?? 0} clients · ${s.summary.servers ?? 0} servers · ${s.summary.services ?? 0} services · ${s.summary.credentials ?? 0} credentials` : "—"}</td>
                 <td className="small">{(s.size_bytes / 1024).toFixed(0)} KB</td>
                 <td className="mono small" title={s.checksum}>{s.checksum.slice(0, 12)}…</td>
-                <td className="right"><button className="btn sm" onClick={() => download(`/backup/snapshots/${s.id}`).catch((e) => toast(e.message, true))}>⇩</button></td>
+                <td className="right"><button className="btn sm" title="Download snapshot" aria-label="Download snapshot" onClick={() => download(`/backup/snapshots/${s.id}`).catch((e) => toast(e.message, true))}><Download /></button></td>
               </tr>
             ))}</tbody>
           </table>
@@ -104,7 +105,7 @@ function BundleModal({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Modal title="🔐 Create encrypted recovery bundle" onClose={onClose}
+    <Modal title={<><LockKeyhole /> Create encrypted recovery bundle</>} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || pp.length < 12 || !pwd} onClick={go}>{busy ? "Encrypting…" : "Download bundle"}</button></>}>
       <div className="grid" style={{ gap: 12 }}>
         <div className="alert warn">This file contains every current password (encrypted). Keep the passphrase somewhere else — e.g. a password manager or sealed envelope. It is not stored anywhere by the portal.</div>
@@ -171,7 +172,7 @@ function Restore({ onDone }: { onDone: () => void }) {
   const rows = preview ? Object.entries(preview.plan) : [];
   return (
     <div className="card card-pad grid" style={{ gap: 12 }}>
-      <h2 style={{ margin: 0 }}>♻ Restore / import</h2>
+      <h2 style={{ margin: 0 }}><ArchiveRestore /> Restore / import</h2>
       <ol className="small muted" style={{ margin: 0, paddingLeft: 18 }}>
         <li>Upload an inventory JSON or an encrypted recovery bundle.</li>
         <li>Preview: structure, version and checksum are validated; new, changed and unchanged records are listed.</li>
@@ -186,8 +187,8 @@ function Restore({ onDone }: { onDone: () => void }) {
       {preview && (
         <>
           <div className="alert info">
-            {preview.encrypted ? "🔒 Encrypted bundle (contains passwords)" : "📄 Inventory file (no passwords)"} · generated {fmtDate(preview.manifest.generated_at, true)} ·
-            portal v{preview.manifest.app_version} · format v{preview.manifest.format_version} · checksum ✓
+            {preview.encrypted ? <><Lock /> Encrypted bundle (contains passwords)</> : <><FileText /> Inventory file (no passwords)</>} · generated {fmtDate(preview.manifest.generated_at, true)} ·
+            portal v{preview.manifest.app_version} · format v{preview.manifest.format_version} · checksum OK <Check />
           </div>
           <table className="tbl">
             <thead><tr><th>Records</th><th>New</th><th>Changed</th><th>Unchanged</th><th>Differences</th></tr></thead>

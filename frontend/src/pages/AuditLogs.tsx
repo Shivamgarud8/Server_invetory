@@ -1,3 +1,4 @@
+import { Download } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
@@ -31,7 +32,7 @@ export function AuditLogs() {
   return (
     <>
       <PageHead title="Audit Logs" sub="Every login, change and password access — tamper-evident history for compliance">
-        <button className="btn" onClick={() => download("/audit-logs/export", params).catch((e) => toast(e.message, true))}>⇩ Export CSV</button>
+        <button className="btn" onClick={() => download("/audit-logs/export", params).catch((e) => toast(e.message, true))}><Download /> Export CSV</button>
       </PageHead>
       <div className="card">
         <div className="filters">

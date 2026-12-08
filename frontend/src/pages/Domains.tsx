@@ -1,3 +1,4 @@
+import { Globe, Pencil, Plus, Radar, Route as RouteIcon, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { PageHead } from "../components/Layout";
 import { SslBadge } from "../components/monitoring";
@@ -38,15 +39,15 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
       <div className="filters">
         <input type="search" placeholder="Search domains…" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="spacer" />
-        {can("monitoring.check") && <button className="btn" onClick={check} disabled={!data?.length}>📡 Check SSL & uptime now</button>}
-        {can("clients.create") && <button className="btn primary" onClick={() => setEditing("new")}>+ Add domain</button>}
+        {can("monitoring.check") && <button className="btn" onClick={check} disabled={!data?.length}><Radar /> Check SSL & uptime now</button>}
+        {can("clients.create") && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> Add domain</button>}
       </div>
       <div className="table-wrap">
         <table className="tbl">
           <thead><tr><th>Domain</th>{!clientId && <th>Client</th>}<th>Record</th><th>Entry server (Nginx)</th><th>Routes to</th><th>Env</th><th>DNS / SSL</th><th>SSL</th><th>Status</th><th /></tr></thead>
           <tbody>{data?.map((d) => (
             <tr key={d.id}>
-              <td><b>🌐 {d.name}</b>{d.purpose && <div className="small muted">{d.purpose}</div>}</td>
+              <td><b><Globe /> {d.name}</b>{d.purpose && <div className="small muted">{d.purpose}</div>}</td>
               {!clientId && <td><ClientChip client={d.client} /></td>}
               <td className="mono small">{d.record_type} → {d.target || "—"}</td>
               <td>{d.server?.name || "—"}</td>
@@ -56,9 +57,9 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
               <td><SslBadge status={d.ssl_status} title={d.ssl_issuer} />{!d.monitor_enabled && <div className="small muted">not monitored</div>}</td>
               <td><HealthBadge status={d.health_status} detail={d.health_detail} at={d.health_checked_at} /></td>
               <td className="right nowrap">
-                {can("clients.update") && <button className="icon-btn" title="Nginx routes" onClick={() => setRouting(d)}>🔀</button>}
-                {can("clients.update") && <button className="icon-btn" onClick={() => setEditing(d)}>✎</button>}
-                {can("clients.delete") && <button className="icon-btn" onClick={() => remove(d)}>🗑</button>}
+                {can("clients.update") && <button className="icon-btn" title="Nginx routes" aria-label="Nginx routes" onClick={() => setRouting(d)}><RouteIcon /></button>}
+                {can("clients.update") && <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => setEditing(d)}><Pencil /></button>}
+                {can("clients.delete") && <button className="icon-btn" title="Delete" aria-label="Delete" onClick={() => remove(d)}><Trash2 /></button>}
               </td>
             </tr>
           ))}</tbody>
@@ -146,13 +147,13 @@ function RoutesModal({ domain, onClose }: { domain: Domain; onClose: () => void 
   };
   const del = (id: number) => api.del(`/domain-routes/${id}`).then(reload).catch((e) => toast(e.message, true));
   return (
-    <Modal wide title={`🔀 Routing — ${domain.name}`} onClose={onClose}>
+    <Modal wide title={<><RouteIcon /> Routing — {domain.name}</>} onClose={onClose}>
       <p className="small muted" style={{ marginTop: 0 }}>Entry server: <b>{domain.server?.name || "not set"}</b>. Each route says where Nginx sends a path: an application container (its server and port fill in) or a server and port.</p>
       <table className="tbl">
         <thead><tr><th>Path</th><th>Upstream</th><th>Port</th><th>Notes</th><th /></tr></thead>
         <tbody>{list?.map((r) => (
           <tr key={r.id}><td className="mono">{r.path}</td><td>{r.upstream_instance_label || r.upstream_server?.name || "—"}</td><td className="mono">{r.upstream_port ?? "—"}</td><td className="small">{r.notes}</td>
-            <td className="right nowrap"><button className="icon-btn" onClick={() => edit(r)}>✎</button><button className="icon-btn" onClick={() => del(r.id)}>🗑</button></td></tr>
+            <td className="right nowrap"><button className="icon-btn" title="Edit" aria-label="Edit route" onClick={() => edit(r)}><Pencil /></button><button className="icon-btn" title="Delete" aria-label="Delete route" onClick={() => del(r.id)}><Trash2 /></button></td></tr>
         ))}</tbody>
       </table>
       {list && !list.length && <Empty>No routes yet.</Empty>}

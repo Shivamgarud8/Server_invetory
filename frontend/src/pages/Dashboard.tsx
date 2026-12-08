@@ -1,3 +1,4 @@
+import { CircleCheck, DatabaseBackup, Mail } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { EnvBadge, timeAgo } from "../components/ui";
@@ -30,7 +31,7 @@ function Stat({ label, value, sub, tone, to }: { label: string; value?: number; 
       {sub && <div className="sub">{sub}</div>}
     </div>
   );
-  return to ? <Link to={to} style={{ textDecoration: "none", color: "inherit" }}>{body}</Link> : body;
+  return to ? <Link to={to} className="card-link">{body}</Link> : body;
 }
 
 const ACTION_TONE: Record<string, string> = {
@@ -73,12 +74,12 @@ export function Dashboard() {
 
       <div className="grid grid-2" style={{ marginBottom: 16 }}>
         <div className="card card-pad row wrap" style={{ gap: 10 }}>
-          <span style={{ fontSize: 22 }}>🛟</span>
+          <span className="lead-ico"><DatabaseBackup /></span>
           <div><div className="small muted">Last configuration backup</div><b>{d.last_backup_at ? `${timeAgo(d.last_backup_at)}` : "none yet"}</b></div>
           <span className="spacer" /><Link to="/backup" className="btn sm">Backup & recovery</Link>
         </div>
         <div className="card card-pad row wrap" style={{ gap: 10 }}>
-          <span style={{ fontSize: 22 }}>✉</span>
+          <span className="lead-ico"><Mail /></span>
           <div><div className="small muted">Next email report</div><b>{d.next_report_at ? new Date(d.next_report_at).toLocaleString() : "not scheduled"}</b>
             {d.report_schedule && <div className="small muted">{d.report_schedule}</div>}</div>
           <span className="spacer" /><Link to="/reports" className="btn sm">Email & reports</Link>
@@ -128,7 +129,7 @@ export function Dashboard() {
                   <span className={`badge ${x.days_left < 0 ? "danger" : "warn"}`}>{x.days_left < 0 ? `expired ${-x.days_left}d ago` : `${x.days_left}d left`}</span>
                 </li>
               ))}
-              {!d.expiring.length && <li className="muted">Nothing expiring in the next 30 days ✓</li>}
+              {!d.expiring.length && <li className="muted"><CircleCheck className="ok-text" /> Nothing expiring in the next 30 days</li>}
             </ul>
           </div>
         )}

@@ -1,3 +1,4 @@
+import { Radar, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHead } from "../components/Layout";
@@ -5,7 +6,7 @@ import {
   ExtLink, LiveTag, RangePicker, SslBadge, TimeChart, UptimePct, fmtBytes, fmtDuration, fmtPct, grafanaServerUrl,
   useIntegrationLinks,
 } from "../components/monitoring";
-import { ClientChip, ClientChips, Empty, EnvBadge, HealthBadge, Modal, fmtDate, timeAgo, useUi } from "../components/ui";
+import { ClientChip, ClientChips, Empty, EnvBadge, HealthBadge, Modal, StatusIcon, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
@@ -79,7 +80,7 @@ function Reachability({ onChecked }: { onChecked: () => void }) {
     <>
       <div className="row wrap" style={{ marginBottom: 12 }}>
         <span className="spacer" />
-        <button className="btn primary" disabled={busy} onClick={checkAll}>{busy ? "Checking…" : "📡 Check everything now"}</button>
+        <button className="btn primary" disabled={busy} onClick={checkAll}>{busy ? "Checking…" : <><Radar /> Check everything now</>}</button>
       </div>
       <div className="grid grid-4" style={{ marginBottom: 16 }}>
         {(["healthy", "warning", "critical", "unknown"] as const).map((k) => (
@@ -142,7 +143,7 @@ function ServerMetrics() {
       {data.prometheus === "not_configured" && <div className="alert info" style={{ marginBottom: 12 }}>Prometheus is <b>not configured</b>. Add its URL under Settings → Integrations to see live CPU, RAM, disk, network and containers. Values marked <i>manual</i> were typed into the inventory.</div>}
       {data.error && <div className="alert danger" style={{ marginBottom: 12 }}>Prometheus query failed: {data.error}. No values are shown rather than stale or invented ones.</div>}
       <div className="card">
-        <div className="card-head"><h2>Servers</h2><span className="spacer" /><button className="btn sm" onClick={reload}>↻ Refresh</button></div>
+        <div className="card-head"><h2>Servers</h2><span className="spacer" /><button className="btn sm" onClick={reload}><RefreshCw /> Refresh</button></div>
         <div className="table-wrap">
           <table className="tbl">
             <thead><tr><th>Server</th><th>Source</th><th>Up</th><th>CPU</th><th>RAM</th><th>Disk</th><th>Load</th><th>Net in / out</th><th>Containers</th><th>Uptime</th><th /></tr></thead>
@@ -153,7 +154,7 @@ function ServerMetrics() {
                 <tr key={r.id}>
                   <td><Link to={`/servers/${r.id}`}><b>{r.name}</b></Link><div className="small muted">{r.environment?.name} · <span className="mono">{r.prometheus_instance || "no instance label"}</span></div></td>
                   <td><LiveTag state={r.live_state as LiveState} /></td>
-                  <td>{r.live_state === "live" && l.up != null ? (l.up >= 1 ? <span className="badge ok">● up</span> : <span className="badge danger">■ down</span>) : <span className="muted">—</span>}</td>
+                  <td>{r.live_state === "live" && l.up != null ? (l.up >= 1 ? <span className="badge ok"><StatusIcon tone="ok" /> up</span> : <span className="badge danger"><StatusIcon tone="danger" /> down</span>) : <span className="muted">—</span>}</td>
                   <td>{cell(r, l.cpu_pct, (v) => fmtPct(v))}{r.manual?.cpu_cores ? <div className="small muted">{r.manual.cpu_cores} cores <LiveTag state="manual" /></div> : null}</td>
                   <td>{cell(r, l.ram_pct, (v) => fmtPct(v))}{r.manual?.ram_gb ? <div className="small muted">{r.manual.ram_gb} GB <LiveTag state="manual" /></div> : null}</td>
                   <td>{manualDisk ? <>{fmtPct(r.manual!.disk_usage_pct)} <LiveTag state="manual" /></> : cell(r, l.disk_pct, (v) => fmtPct(v))}</td>
@@ -202,10 +203,10 @@ function SslTab({ data, reload }: { data: DomainsResp; reload: () => void }) {
   return (
     <>
       <div className="grid grid-4" style={{ marginBottom: 16 }}>
-        <div className="card stat"><div className="label">● valid</div><div className="value">{count("valid")}</div></div>
-        <div className="card stat warn"><div className="label">▲ expiring (≤ {Math.max(...data.thresholds)}d)</div><div className="value">{count("expiring")}</div></div>
-        <div className="card stat danger"><div className="label">■ expired / invalid</div><div className="value">{count("expired") + count("invalid")}</div></div>
-        <div className="card stat"><div className="label">? unknown</div><div className="value">{count("unknown")}</div></div>
+        <div className="card stat"><div className="label"><StatusIcon tone="ok" /> valid</div><div className="value">{count("valid")}</div></div>
+        <div className="card stat warn"><div className="label"><StatusIcon tone="warn" /> expiring (≤ {Math.max(...data.thresholds)}d)</div><div className="value">{count("expiring")}</div></div>
+        <div className="card stat danger"><div className="label"><StatusIcon tone="danger" /> expired / invalid</div><div className="value">{count("expired") + count("invalid")}</div></div>
+        <div className="card stat"><div className="label"><StatusIcon tone="gray" /> unknown</div><div className="value">{count("unknown")}</div></div>
       </div>
       <div className="card">
         <div className="card-head"><h2>Certificates</h2><span className="spacer" /><span className="small muted">Thresholds {data.thresholds.join(" / ")} days · re-read every {data.check_hours}h</span></div>
@@ -221,7 +222,7 @@ function SslTab({ data, reload }: { data: DomainsResp; reload: () => void }) {
                 <td className="small">{d.ssl_issuer || <span className="muted">—</span>}</td>
                 <td className="small">{fmtDate(d.ssl_valid_from)}</td>
                 <td className="small">{fmtDate(d.ssl_expires_at)}{d.ssl_source === "manual" && <> <span className="live-tag manual" title="Typed in by hand; replaced by the certificate's date after the first successful check">manual</span></>}</td>
-                <td>{d.https_ok == null ? <span className="muted">—</span> : d.https_ok ? <span className="badge ok">● OK</span> : <span className="badge danger" title={d.ssl_error || ""}>■ Fail</span>}</td>
+                <td>{d.https_ok == null ? <span className="muted">—</span> : d.https_ok ? <span className="badge ok"><StatusIcon tone="ok" /> OK</span> : <span className="badge danger" title={d.ssl_error || ""}><StatusIcon tone="danger" /> Fail</span>}</td>
                 <td className="small muted">{timeAgo(d.ssl_checked_at)}{d.ssl_error && <div className="small" style={{ color: "var(--danger)" }}>{d.ssl_error}</div>}</td>
                 <td className="small muted">{d.monitor_enabled ? (d.ssl_next_check_at ? fmtDate(d.ssl_next_check_at, true) : "next scheduler run") : "—"}</td>
                 <td><div className="row" style={{ gap: 4 }}>
@@ -308,7 +309,7 @@ function UptimeDetail({ d, onClose }: { d: MonitoredDomain; onClose: () => void 
         <span className="small muted">{data ? `${data.checks} checks · avg ${data.avg_latency_ms ?? "—"} ms` : "Loading…"}</span>
       </div>
       <div className="small muted" style={{ marginBottom: 4 }}>
-        Availability{data ? ` (${Math.round(data.bucket_seconds / 60)} min per bar)` : ""}: <span style={{ color: "var(--ok)" }}>■</span> all up · <span style={{ color: "var(--warn)" }}>■</span> some failed · <span style={{ color: "var(--danger)" }}>■</span> all failed
+        Availability{data ? ` (${Math.round(data.bucket_seconds / 60)} min per bar)` : ""}: <span className="swatch" style={{ background: "var(--ok)" }} /> all up · <span className="swatch" style={{ background: "var(--warn)" }} /> some failed · <span className="swatch" style={{ background: "var(--danger)" }} /> all failed
       </div>
       {pts.length ? (
         <div className="uptime-strip" style={{ marginBottom: 14 }}>
@@ -338,7 +339,7 @@ function DowntimeTable({ events, hideDomain }: { events: DowntimeEvent[]; hideDo
           <tr key={e.id}>
             {!hideDomain && <><td className="mono">{e.domain?.name}</td><td><ClientChip client={e.client as ChipClient} /></td></>}
             <td className="small">{fmtDate(e.started_at, true)}</td>
-            <td className="small">{e.ended_at ? fmtDate(e.ended_at, true) : <span className="badge danger">■ ongoing</span>}</td>
+            <td className="small">{e.ended_at ? fmtDate(e.ended_at, true) : <span className="badge danger"><StatusIcon tone="danger" /> ongoing</span>}</td>
             <td>{fmtDuration(e.duration_s)}</td>
             <td className="small">{e.cause || "—"}</td>
           </tr>
@@ -375,7 +376,7 @@ function KumaTab() {
     <div className="card">
       <div className="card-head"><h2>Uptime Kuma monitors</h2><span className="spacer" />
         {links?.uptime_kuma.url && <ExtLink href={links.uptime_kuma.url}>Open Uptime Kuma</ExtLink>}
-        <button className="btn sm" onClick={reload}>↻ Refresh</button></div>
+        <button className="btn sm" onClick={reload}><RefreshCw /> Refresh</button></div>
       <div className="table-wrap">
         <table className="tbl">
           <thead><tr><th>Status</th><th>Monitor</th><th>Type</th><th>Target</th><th>Response</th><th>In CloudOps</th></tr></thead>
@@ -385,7 +386,7 @@ function KumaTab() {
               <td><b>{m.name}</b></td><td className="small">{m.type}</td>
               <td className="mono small">{m.url || m.hostname || "—"}</td>
               <td className="small">{m.response_time_ms != null ? `${m.response_time_ms} ms` : "—"}</td>
-              <td className="small">{m.domain_id ? <span className="badge ok">● registered domain</span> : <span className="muted">not a registered domain</span>}</td>
+              <td className="small">{m.domain_id ? <span className="badge ok"><StatusIcon tone="ok" /> registered domain</span> : <span className="muted">not a registered domain</span>}</td>
             </tr>
           ))}</tbody>
         </table>

@@ -1,3 +1,4 @@
+import { Mail, Send } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { PageHead } from "../components/Layout";
 import { Empty, Field, fmtDate, useUi } from "../components/ui";
@@ -78,8 +79,8 @@ export function Reports() {
   return (
     <>
       <PageHead title="Email & Reports" sub="Scheduled infrastructure reports with the inventory attached — sent by the background scheduler even when nobody is logged in">
-        <button className="btn" disabled={!!busy} onClick={() => action("/reports/test", "Test email")}>{busy === "Test email" ? "Sending…" : "✉ Send test email"}</button>
-        <button className="btn primary" disabled={!!busy} onClick={() => action("/reports/send-now", "Report")}>{busy === "Report" ? "Sending…" : "📤 Send report now"}</button>
+        <button className="btn" disabled={!!busy} onClick={() => action("/reports/test", "Test email")}>{busy === "Test email" ? "Sending…" : <><Mail /> Send test email</>}</button>
+        <button className="btn primary" disabled={!!busy} onClick={() => action("/reports/send-now", "Report")}>{busy === "Report" ? "Sending…" : <><Send /> Send report now</>}</button>
       </PageHead>
 
       <div className="grid grid-3" style={{ marginBottom: 16 }}>

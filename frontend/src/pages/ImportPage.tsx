@@ -1,3 +1,4 @@
+import { Download, Lock } from "lucide-react";
 import { useState } from "react";
 import { PageHead } from "../components/Layout";
 import { useUi } from "../components/ui";
@@ -67,7 +68,7 @@ export function ImportPage() {
           <input type="file" accept=".xlsx,.csv" onChange={(e) => { setFile(e.target.files?.[0] || null); setRes(null); }} style={{ maxWidth: 380 }} />
           <input placeholder="Sheet name (optional, default: first)" value={sheet} onChange={(e) => setSheet(e.target.value)} style={{ maxWidth: 280 }} />
           <span className="spacer" />
-          <button className="btn" onClick={() => download(`/import/${kind}/template`).catch((e) => toast(e.message, true))}>⇩ Download template</button>
+          <button className="btn" onClick={() => download(`/import/${kind}/template`).catch((e) => toast(e.message, true))}><Download /> Download template</button>
         </div>
         <p className="small muted" style={{ margin: 0 }}>
           Column headers are matched flexibly ("Server Name", "server", "IP", "Private IP"…). Environments accept PROD/Production, STAGING/Stage, UAT, TEST/QA, DEV.
@@ -97,7 +98,7 @@ export function ImportPage() {
             <table className="tbl">
               <thead><tr><th>Row</th><th>Record</th><th>Action</th></tr></thead>
               <tbody>{res.results.map((r) => (
-                <tr key={r.row}><td>{r.row}</td><td>{r.label} {r.has_password && <span className="badge warn">🔐 password</span>}</td><td><span className={`badge ${r.action === "create" ? "ok" : r.action === "update" ? "primary" : "gray"}`}>{r.action}</span></td></tr>
+                <tr key={r.row}><td>{r.row}</td><td>{r.label} {r.has_password && <span className="badge warn"><Lock /> password</span>}</td><td><span className={`badge ${r.action === "create" ? "ok" : r.action === "update" ? "primary" : "gray"}`}>{r.action}</span></td></tr>
               ))}</tbody>
             </table>
           </div>

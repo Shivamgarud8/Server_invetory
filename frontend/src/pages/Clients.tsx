@@ -1,6 +1,10 @@
+import {
+  ArrowLeft, Boxes, CornerDownRight, Database as DatabaseIcon, Globe, LifeBuoy, Lock, Network, Package, Pencil, Plus,
+  Server as ServerIcon, Sparkles, Star, Unlink, X, type LucideIcon,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArchitectureEditor, SERVICE_STYLE } from "../components/Architecture";
+import { ArchitectureEditor, SERVICE_STYLE, serviceIcon } from "../components/Architecture";
 import { PageHead } from "../components/Layout";
 import { ExtLink, grafanaClientUrl, useIntegrationLinks } from "../components/monitoring";
 import { ChipPicker, Empty, EnvBadge, Field, HealthBadge, Modal, RoleChips, SharedBadge, fmtDate, useUi } from "../components/ui";
@@ -30,7 +34,7 @@ export function Clients() {
   return (
     <>
       <PageHead title="Clients & Architecture" sub="One workspace per client: servers, services, domains, credentials and a live architecture diagram">
-        {can("clients.create") && <button className="btn primary" onClick={() => setEditing("new")}>+ Add client</button>}
+        {can("clients.create") && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> Add client</button>}
       </PageHead>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="filters"><input type="search" placeholder="Search clients…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
@@ -46,11 +50,11 @@ export function Clients() {
             </div>
             {c.description && <p className="muted small" style={{ margin: "6px 0 0" }}>{c.description}</p>}
             <div className="row wrap" style={{ marginTop: 12, gap: 14 }}>
-              <span>🖧 <b>{c.server_count}</b> servers{c.shared_server_count ? <span className="muted"> ({c.shared_server_count} shared)</span> : null}</span>
-              <span>🛢 <b>{c.database_count}</b> DBs</span>
-              <span>📦 <b>{c.service_count}</b> services</span>
-              <span>🌐 <b>{c.domain_count}</b> domains</span>
-              <span>🔐 <b>{c.credential_count}</b></span>
+              <span><ServerIcon /> <b>{c.server_count}</b> servers{c.shared_server_count ? <span className="muted"> ({c.shared_server_count} shared)</span> : null}</span>
+              <span><DatabaseIcon /> <b>{c.database_count}</b> DBs</span>
+              <span><Package /> <b>{c.service_count}</b> services</span>
+              <span><Globe /> <b>{c.domain_count}</b> domains</span>
+              <span title="Credentials"><Lock /> <b>{c.credential_count}</b></span>
             </div>
             <div className="row wrap" style={{ marginTop: 10, gap: 6 }}>
               {c.environments.map((e) => <span key={e} className="badge gray">{e}</span>)}
@@ -141,22 +145,22 @@ export function ClientWorkspace() {
     await api.del(`/clients/${c.id}`).then(() => (toast("Client deleted"), nav("/clients"))).catch((e) => toast(e.message, true));
   };
 
-  const tabs: [Tab, string, boolean][] = [
-    ["architecture", "🗺 Architecture", true], ["overview", "Infrastructure", true], ["servers", `🖧 Servers (${c.server_count})`, can("servers.view")],
-    ["services", `📦 Services (${c.service_count})`, can("versions.view")], ["domains", `🌐 Domains (${c.domain_count})`, true],
-    ["credentials", `🔐 Credentials (${c.credential_count})`, can("credentials.view")], ["runbook", "🛟 Runbook & DR", true],
-    ["template", "✨ Template wizard", can("clients.update") && can("servers.create")],
+  const tabs: [Tab, string, boolean, LucideIcon][] = [
+    ["architecture", "Architecture", true, Network], ["overview", "Infrastructure", true, Boxes], ["servers", `Servers (${c.server_count})`, can("servers.view"), ServerIcon],
+    ["services", `Services (${c.service_count})`, can("versions.view"), Package], ["domains", `Domains (${c.domain_count})`, true, Globe],
+    ["credentials", `Credentials (${c.credential_count})`, can("credentials.view"), Lock], ["runbook", "Runbook & DR", true, LifeBuoy],
+    ["template", "Template wizard", can("clients.update") && can("servers.create"), Sparkles],
   ];
 
   return (
     <>
       <PageHead title={c.name} sub={<span className="row wrap"><span className="badge primary">{ARCH_LABEL[c.architecture_type]}</span>{c.environment && <EnvBadge env={c.environment} />}{c.environments.map((e) => <span key={e} className="badge gray">{e}</span>)}<span>{c.description}</span></span>}>
-        <Link to="/clients" className="btn">← Clients</Link>
+        <Link to="/clients" className="btn"><ArrowLeft /> Clients</Link>
         <ExtLink href={grafanaClientUrl(links, c)}>Grafana</ExtLink>
         {can("clients.delete") && <button className="btn danger" onClick={remove}>Delete</button>}
         {can("clients.update") && <button className="btn primary" onClick={() => setEditing(true)}>Edit client</button>}
       </PageHead>
-      <div className="tabs">{tabs.filter((t) => t[2]).map(([k, label]) => <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{label}</button>)}</div>
+      <div className="tabs">{tabs.filter((t) => t[2]).map(([k, label, , Icon]) => <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}><Icon />{label}</button>)}</div>
 
       {tab === "architecture" && (c.server_count || c.domain_count ? <ArchitectureEditor clientId={c.id} clientName={c.name} /> : (
         <div className="card"><Empty>No servers yet for {c.name}. {can("servers.create") ? <>Use the <a href="#" onClick={(e) => { e.preventDefault(); setTab("template"); }}>template wizard</a> or add servers to generate the diagram.</> : null}</Empty></div>
@@ -239,11 +243,11 @@ function Infrastructure({ c, onChange }: { c: Client; onChange: () => void }) {
                 <td><Link to={`/servers/${s.id}`}><b>{s.name}</b></Link></td>
                 <td className="small"><RoleChips roles={s.roles} names={roleNames} /></td>
                 <td className="small">{s.used_for.map((u) => <span key={u} className="badge gray" style={{ marginRight: 4 }}>{USED_FOR[u] || u}</span>)}</td>
-                <td className="mono small">{s.ips.map((ip) => <div key={ip.ip} title={IP_TYPE_LABEL[ip.type as keyof typeof IP_TYPE_LABEL]}>{ip.ip} <span className="muted">{ip.type}{ip.primary ? " ★" : ""}</span></div>)}{!s.ips.length && "—"}</td>
+                <td className="mono small">{s.ips.map((ip) => <div key={ip.ip} title={IP_TYPE_LABEL[ip.type as keyof typeof IP_TYPE_LABEL]}>{ip.ip} <span className="muted">{ip.type}{ip.primary && <> <Star size={12} aria-label="primary" /></>}</span></div>)}{!s.ips.length && "—"}</td>
                 <td><span className="badge env" style={{ background: s.env_color }}>{s.environment}</span></td>
                 <td><SharedBadge shared={s.shared} count={s.clients.length} />{s.shared && <div className="small muted" title={s.clients.join(", ")}>{s.clients.filter((x) => x !== c.name).slice(0, 3).join(", ")}{s.clients.length > 4 ? "…" : ""}</div>}</td>
                 <td><HealthBadge status={s.health_status} /></td>
-                <td className="right">{can("clients.update") && s.linked && <button className="icon-btn" title="Unlink from client" onClick={() => unlink(s.id, s.name)}>⛓✕</button>}</td>
+                <td className="right">{can("clients.update") && s.linked && <button className="icon-btn" title="Unlink from client" aria-label="Unlink from client" onClick={() => unlink(s.id, s.name)}><Unlink /></button>}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -257,10 +261,10 @@ function Infrastructure({ c, onChange }: { c: Client; onChange: () => void }) {
           <table className="tbl">
             <thead><tr><th>Application</th><th>Container</th><th>Server</th><th>Port</th><th>Database</th><th>Domain</th><th>Version</th><th>Env</th></tr></thead>
             <tbody>{data.instances.map((i) => {
-              const st = SERVICE_STYLE[i.service_type] || SERVICE_STYLE.other;
+              const Icon = serviceIcon(i.service_type);
               return (
                 <tr key={i.id}>
-                  <td><b>{st.icon} {i.application}</b> <span className="muted">/ {i.component}</span></td>
+                  <td><b><Icon /> {i.application}</b> <span className="muted">/ {i.component}</span></td>
                   <td className="mono small">{i.container_name || "—"}</td>
                   <td>{i.server || "—"}</td>
                   <td className="mono">{i.port ?? "—"}</td>
@@ -278,7 +282,7 @@ function Infrastructure({ c, onChange }: { c: Client; onChange: () => void }) {
 
       <div className="grid grid-2">
         <div className="card">
-          <div className="card-head"><h2>Databases</h2><span className="spacer" />{can("clients.create") && <button className="btn sm primary" onClick={() => setDbEdit("new")}>+ Database</button>}</div>
+          <div className="card-head"><h2>Databases</h2><span className="spacer" />{can("clients.create") && <button className="btn sm primary" onClick={() => setDbEdit("new")}><Plus /> Database</button>}</div>
           <table className="tbl">
             <thead><tr><th>Database</th><th>Server</th><th>Used by</th><th /></tr></thead>
             <tbody>{data.databases.map((d) => (
@@ -286,7 +290,7 @@ function Infrastructure({ c, onChange }: { c: Client; onChange: () => void }) {
                 <td><b className="mono">{d.name}</b><div className="small muted">{d.engine}{d.port ? ` :${d.port}` : ""}{!d.owned && " · used, owned elsewhere"}</div></td>
                 <td>{d.server}</td>
                 <td className="small">{d.used_by.join(", ") || "—"}</td>
-                <td className="right">{can("clients.update") && <button className="icon-btn" onClick={() => editDb(d.id)}>✎</button>}</td>
+                <td className="right">{can("clients.update") && <button className="icon-btn" title="Edit" aria-label="Edit database" onClick={() => editDb(d.id)}><Pencil /></button>}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -297,9 +301,9 @@ function Infrastructure({ c, onChange }: { c: Client; onChange: () => void }) {
           <ul className="feed">
             {data.domains.map((d) => (
               <li key={d.id} style={{ flexDirection: "column", alignItems: "stretch" }}>
-                <div className="row"><b className="mono">🌐 {d.name}</b><span className="spacer" /><HealthBadge status={d.health_status} />{d.ssl_expires_at && <span className="small muted">SSL {fmtDate(d.ssl_expires_at)}</span>}</div>
+                <div className="row"><b className="mono row" style={{ gap: 6 }}><Globe />{d.name}</b><span className="spacer" /><HealthBadge status={d.health_status} />{d.ssl_expires_at && <span className="small muted">SSL {fmtDate(d.ssl_expires_at)}</span>}</div>
                 <div className="small muted">Entry: {d.entry_server || "—"}</div>
-                {d.routes.map((r, k) => <div key={k} className="small mono">↳ {r.path} → {r.upstream || "?"}{r.port ? ` :${r.port}` : ""}</div>)}
+                {d.routes.map((r, k) => <div key={k} className="small mono"><CornerDownRight size={12} /> {r.path} → {r.upstream || "?"}{r.port ? ` :${r.port}` : ""}</div>)}
               </li>
             ))}
           </ul>
@@ -370,7 +374,7 @@ function ClientServices({ clientId }: { clientId: number }) {
         <tbody>{data?.map((d) => {
           const s = SERVICE_STYLE[d.service_type] || SERVICE_STYLE.other;
           return (
-            <tr key={d.id}><td><b>{s.icon} {d.component}</b></td><td><span className="badge" style={{ background: s.color + "22", color: s.color }}>{s.label}</span></td>
+            <tr key={d.id}><td><b><s.icon /> {d.component}</b></td><td><span className="badge" style={{ background: s.color + "22", color: s.color }}>{s.label}</span></td>
               <td>{d.application.name}</td><td>{d.server?.name || "—"}</td><td className="mono">{d.port ?? "—"}</td>
               <td className="mono">{d.current_version}</td><td><EnvBadge env={d.environment} /></td></tr>
           );
@@ -489,7 +493,7 @@ function TemplateWizard({ client, onDone }: { client: Client; onDone: () => void
           <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>Environment
             <select value={env} onChange={(e) => setEnv(e.target.value)} style={{ width: 160 }}>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
           </label>
-          <button className="btn sm" onClick={() => setPlan((p) => ({ ...p, servers: [...p.servers, { name: `${code}-srv-${p.servers.length + 1}`, roles: ["application"], private_ip: "", public_ip: "", vpn_ip: "", ssh_user: "ubuntu" }] }))}>+ Server</button>
+          <button className="btn sm" onClick={() => setPlan((p) => ({ ...p, servers: [...p.servers, { name: `${code}-srv-${p.servers.length + 1}`, roles: ["application"], private_ip: "", public_ip: "", vpn_ip: "", ssh_user: "ubuntu" }] }))}><Plus /> Server</button>
         </div>
         <div className="table-wrap"><table className="tbl">
           <thead><tr><th>#</th><th>Name</th><th>Roles</th><th>Private IP</th><th>Public IP</th><th>VPN / NetBird IP</th><th>SSH user</th><th /></tr></thead>
@@ -501,13 +505,13 @@ function TemplateWizard({ client, onDone }: { client: Client; onDone: () => void
               <td><input className="mono" value={s.public_ip} onChange={(e) => setSrv(i, "public_ip", e.target.value)} /></td>
               <td><input className="mono" placeholder="100.x.x.x" value={s.vpn_ip} onChange={(e) => setSrv(i, "vpn_ip", e.target.value)} /></td>
               <td><input value={s.ssh_user} onChange={(e) => setSrv(i, "ssh_user", e.target.value)} style={{ width: 100 }} /></td>
-              <td>{servers.length > 1 && <button className="icon-btn" onClick={() => setPlan((p) => ({ servers: p.servers.filter((_, j) => j !== i), services: p.services.filter((x) => x.server_index !== i).map((x) => ({ ...x, server_index: x.server_index > i ? x.server_index - 1 : x.server_index })) }))}>✕</button>}</td>
+              <td>{servers.length > 1 && <button className="icon-btn" title="Remove server" aria-label="Remove server" onClick={() => setPlan((p) => ({ servers: p.servers.filter((_, j) => j !== i), services: p.services.filter((x) => x.server_index !== i).map((x) => ({ ...x, server_index: x.server_index > i ? x.server_index - 1 : x.server_index })) }))}><X /></button>}</td>
             </tr>
           ))}</tbody>
         </table></div>
 
         <div className="row"><h2 style={{ margin: 0 }}>2. Services</h2><span className="spacer" />
-          <button className="btn sm" onClick={() => setPlan((p) => ({ ...p, services: [...p.services, { on: true, server_index: 0, application: "", component: "", service_type: "other", port: "" }] }))}>+ Service</button></div>
+          <button className="btn sm" onClick={() => setPlan((p) => ({ ...p, services: [...p.services, { on: true, server_index: 0, application: "", component: "", service_type: "other", port: "" }] }))}><Plus /> Service</button></div>
         <div className="table-wrap"><table className="tbl">
           <thead><tr><th /><th>On server</th><th>Application</th><th>Component</th><th>Type</th><th>Port</th></tr></thead>
           <tbody>{services.map((s, i) => (
@@ -516,7 +520,7 @@ function TemplateWizard({ client, onDone }: { client: Client; onDone: () => void
               <td><select value={s.server_index} onChange={(e) => setSvc(i, "server_index", Number(e.target.value))}>{servers.map((x, j) => <option key={j} value={j}>{x.name}</option>)}</select></td>
               <td><input value={s.application} onChange={(e) => setSvc(i, "application", e.target.value)} /></td>
               <td><input value={s.component} onChange={(e) => setSvc(i, "component", e.target.value)} /></td>
-              <td><select value={s.service_type} onChange={(e) => setSvc(i, "service_type", e.target.value)}>{Object.entries(SERVICE_STYLE).map(([k, v]) => <option key={k} value={k}>{v.icon} {v.label}</option>)}</select></td>
+              <td><select value={s.service_type} onChange={(e) => setSvc(i, "service_type", e.target.value)}>{Object.entries(SERVICE_STYLE).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></td>
               <td><input className="mono" value={s.port} onChange={(e) => setSvc(i, "port", e.target.value)} style={{ width: 90 }} /></td>
             </tr>
           ))}</tbody>

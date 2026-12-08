@@ -1,3 +1,4 @@
+import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 export type ThemePref = "light" | "dark" | "system";
@@ -73,10 +74,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
 export const useTheme = () => useContext(Ctx);
 
-const OPTIONS: { value: ThemePref; icon: string; label: string }[] = [
-  { value: "light", icon: "☀", label: "Light" },
-  { value: "dark", icon: "☾", label: "Dark" },
-  { value: "system", icon: "🖥", label: "System" },
+const OPTIONS: { value: ThemePref; icon: LucideIcon; label: string }[] = [
+  { value: "light", icon: Sun, label: "Light" },
+  { value: "dark", icon: Moon, label: "Dark" },
+  { value: "system", icon: Monitor, label: "System" },
 ];
 
 export function ThemeSwitcher({ labels = false }: { labels?: boolean }) {
@@ -85,8 +86,8 @@ export function ThemeSwitcher({ labels = false }: { labels?: boolean }) {
     <div className="segmented" role="radiogroup" aria-label="Theme">
       {OPTIONS.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={pref === o.value} title={`${o.label} theme`}
-          className={pref === o.value ? "on" : ""} onClick={() => setPref(o.value)}>
-          {o.icon}{labels && <span> {o.label}</span>}
+          aria-label={labels ? undefined : `${o.label} theme`} className={pref === o.value ? "on" : ""} onClick={() => setPref(o.value)}>
+          <o.icon />{labels && <span>{o.label}</span>}
         </button>
       ))}
     </div>

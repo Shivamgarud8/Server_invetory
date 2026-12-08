@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -40,7 +41,7 @@ export function Login() {
     <div className="login-wrap">
       <form className="card login-card" onSubmit={submit}>
         <div className="row" style={{ marginBottom: 22 }}>
-          <div className="brand-logo" style={{ color: "#fff" }}>T</div>
+          <div className="brand-logo" style={{ background: "var(--primary)", color: "var(--on-primary)" }}>T</div>
           <div>
             <div style={{ fontWeight: 800, letterSpacing: "0.03em" }}>TAGID INFRASTRUCTURE</div>
             <div className="muted small">Credential & Infrastructure Portal{config.server_label ? ` · ${config.server_label}` : ""}</div>
@@ -67,7 +68,7 @@ export function Login() {
             </label>
           )}
           <button className="btn primary" disabled={busy} style={{ padding: 11 }}>{busy ? "Signing in…" : needCode ? "Verify" : "Sign in"}</button>
-          {needCode && <button type="button" className="btn ghost" onClick={() => { setNeedCode(false); setCode(""); }}>← Back</button>}
+          {needCode && <button type="button" className="btn ghost" onClick={() => { setNeedCode(false); setCode(""); }}><ArrowLeft /> Back</button>}
         </div>
         <p className="muted small" style={{ marginTop: 20, marginBottom: 0 }}>Authorised personnel only. All access is logged.</p>
       </form>

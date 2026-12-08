@@ -1,8 +1,10 @@
 /** Shared monitoring pieces: SSL/uptime badges, live-vs-manual labels, Grafana links and time-series charts.
  *  Charts only ever plot data returned by a configured source; with no data they say so (no placeholder lines). */
+import { ExternalLink } from "lucide-react";
 import { Suspense, lazy, useEffect, useState, type ComponentProps } from "react";
 import { api } from "../lib/api";
 import type { IntegrationLinks, LiveState, MetricRange, SslStatus } from "../lib/types";
+import { StatusIcon, type Tone } from "./ui";
 
 // ---------------------------------------------------------------- formatting
 
@@ -22,15 +24,15 @@ export function fmtDuration(s: number | null | undefined) {
 
 // ---------------------------------------------------------------- badges
 
-const SSL_STYLE: Record<SslStatus, [string, string, string]> = {
-  valid: ["ok", "●", "Valid"], expiring: ["warn", "▲", "Expiring"], expired: ["danger", "■", "Expired"],
-  invalid: ["danger", "■", "Invalid"], unknown: ["gray", "?", "Unknown"],
+const SSL_STYLE: Record<SslStatus, [Tone, string]> = {
+  valid: ["ok", "Valid"], expiring: ["warn", "Expiring"], expired: ["danger", "Expired"],
+  invalid: ["danger", "Invalid"], unknown: ["gray", "Unknown"],
 };
 
 export function SslBadge({ status, days, title }: { status: SslStatus; days?: number | null; title?: string | null }) {
-  const [cls, icon, label] = SSL_STYLE[status] || SSL_STYLE.unknown;
+  const [tone, label] = SSL_STYLE[status] || SSL_STYLE.unknown;
   const extra = days == null || status === "unknown" ? "" : days < 0 ? ` · ${-days}d ago` : ` · ${days}d`;
-  return <span className={`badge ${cls}`} title={title || undefined}>{icon} {label}{extra}</span>;
+  return <span className={`badge ${tone}`} title={title || undefined}><StatusIcon tone={tone} /> {label}{extra}</span>;
 }
 
 export function UptimePct({ value }: { value: number | null | undefined }) {
@@ -82,7 +84,7 @@ export function grafanaClientUrl(links: IntegrationLinks | null, c: { name: stri
 }
 export function ExtLink({ href, children }: { href: string | null; children: React.ReactNode }) {
   if (!href) return null;
-  return <a className="btn sm" href={href} target="_blank" rel="noopener noreferrer">{children} ↗</a>;
+  return <a className="btn sm" href={href} target="_blank" rel="noopener noreferrer">{children} <ExternalLink /></a>;
 }
 
 // ---------------------------------------------------------------- charts

@@ -22,6 +22,10 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { toPng, toSvg } from "html-to-image";
+import {
+  Box, Braces, ChartLine, Cog, Database as DatabaseIcon, Download, Earth, FileText, Globe, HardDrive, Inbox, Lock, Monitor,
+  Palette, Pencil, Plus, RefreshCw, Server as ServerIcon, Shuffle, StickyNote, Trash2, Zap, type LucideIcon,
+} from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -32,18 +36,24 @@ import { EnvBadge, HealthBadge, Modal, fmtDate, useUi } from "./ui";
 
 // ---------------------------------------------------------------- look & feel
 
-export const SERVICE_STYLE: Record<string, { color: string; icon: string; label: string }> = {
-  proxy: { color: "#3b82f6", icon: "🔀", label: "Proxy" },
-  ui: { color: "#06b6d4", icon: "🖥", label: "UI" },
-  api: { color: "#8b5cf6", icon: "⚙", label: "API" },
-  worker: { color: "#ec4899", icon: "⛭", label: "Worker" },
-  database: { color: "#f59e0b", icon: "🛢", label: "Database" },
-  cache: { color: "#ef4444", icon: "⚡", label: "Cache" },
-  queue: { color: "#f97316", icon: "📨", label: "Queue" },
-  storage: { color: "#10b981", icon: "🗄", label: "Storage" },
-  monitoring: { color: "#eab308", icon: "📈", label: "Monitoring" },
-  other: { color: "#64748b", icon: "◻", label: "Other" },
+export const SERVICE_STYLE: Record<string, { color: string; icon: LucideIcon; label: string }> = {
+  proxy: { color: "#3b82f6", icon: Shuffle, label: "Proxy" },
+  ui: { color: "#06b6d4", icon: Monitor, label: "UI" },
+  api: { color: "#8b5cf6", icon: Braces, label: "API" },
+  worker: { color: "#ec4899", icon: Cog, label: "Worker" },
+  database: { color: "#f59e0b", icon: DatabaseIcon, label: "Database" },
+  cache: { color: "#ef4444", icon: Zap, label: "Cache" },
+  queue: { color: "#f97316", icon: Inbox, label: "Queue" },
+  storage: { color: "#10b981", icon: HardDrive, label: "Storage" },
+  monitoring: { color: "#eab308", icon: ChartLine, label: "Monitoring" },
+  other: { color: "#64748b", icon: Box, label: "Other" },
 };
+/** The icon for a service type (unknown types get the "other" box). */
+export const serviceIcon = (type: string | undefined | null): LucideIcon => (SERVICE_STYLE[type || "other"] || SERVICE_STYLE.other).icon;
+export function ServiceIcon({ type, size }: { type: string | undefined | null; size?: number }) {
+  const Icon = serviceIcon(type);
+  return <Icon size={size} />;
+}
 const ROLE_COLOR: Record<string, string> = {
   proxy: "#3b82f6", web: "#0ea5e9", frontend: "#06b6d4", application: "#8b5cf6", worker: "#ec4899", combined: "#475569",
   database: "#f59e0b", cache: "#ef4444", storage: "#10b981", monitoring: "#eab308", shared: "#334155", other: "#64748b",
@@ -115,7 +125,7 @@ function ServerNode({ data, selected }: NodeProps<FlowNode>) {
       {handles}
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderBottom: `1px dashed ${c}66` }}>
         <span style={{ width: 9, height: 9, borderRadius: 9, background: HEALTH_DOT[data.health || "unknown"] }} title={data.health} />
-        <b style={{ fontSize: 14 }}>🖧 {data.label}</b>
+        <b style={{ fontSize: 14, display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}><ServerIcon />{data.label}</b>
         <span style={{ marginLeft: "auto" }} />
         {data.shared && <span title={(data.clients || []).join(", ")} style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 9, background: "#f59e0b", color: "#111" }}>SHARED{data.clients && data.clients.length > 1 ? ` ×${data.clients.length}` : ""}</span>}
         {data.env && <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 9, background: data.env_color, color: "#fff" }}>{data.env}</span>}
@@ -129,7 +139,7 @@ function ServerNode({ data, selected }: NodeProps<FlowNode>) {
       <div style={{ padding: "4px 12px", fontSize: 11.5, color: p.muted, fontFamily: "ui-monospace, monospace", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
         title={[data.ip && `primary ${data.ip}`, data.private_ip && `private ${data.private_ip}`, data.public_ip && `public ${data.public_ip}`, data.vpn_ip && `vpn ${data.vpn_ip}`, ...(data.extra_ips || [])].filter(Boolean).join(" · ")}>
         {data.ip || "no IP"}{data.public_ip && data.public_ip !== data.ip ? ` · pub ${data.public_ip}` : ""}{data.vpn_ip && data.vpn_ip !== data.ip ? ` · vpn ${data.vpn_ip}` : ""}
-        {data.credentials ? ` · 🔐${data.credentials}` : ""}
+        {data.credentials ? <> · <Lock size={12} /> {data.credentials}</> : ""}
       </div>
       {data.other_clients && data.other_clients.length > 0 && (
         <div style={{ padding: "0 12px", fontSize: 10.5, color: p.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={data.other_clients.join(", ")}>
@@ -145,7 +155,7 @@ function ServiceNode({ data, selected }: NodeProps<FlowNode>) {
   const p = palette(theme);
   const s = SERVICE_STYLE[data.service_type || "other"] || SERVICE_STYLE.other;
   const c = data.color || s.color;
-  const isDb = data.kind === "database";
+  const Icon = data.kind === "database" ? DatabaseIcon : s.icon;
   return (
     <div style={{
       width: "100%", height: "100%", borderRadius: 10, background: theme === "technical" ? `linear-gradient(135deg, ${c}33, ${c}11)` : "#fff",
@@ -155,7 +165,7 @@ function ServiceNode({ data, selected }: NodeProps<FlowNode>) {
       <NodeResizer isVisible={selected} minWidth={120} minHeight={44} color={c} />
       {handles}
       <div style={{ fontWeight: 700, fontSize: 12.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "flex", gap: 4, alignItems: "center" }}>
-        <span>{isDb ? "🛢" : s.icon} {data.label}</span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}><Icon size={14} />{data.label}</span>
         {data.client && <span title={`Client: ${data.client}`} style={{ marginLeft: "auto", fontSize: 9, fontWeight: 700, padding: "0 5px", borderRadius: 6, background: data.client_color || "#64748b", color: "#fff", maxWidth: 70, overflow: "hidden", textOverflow: "ellipsis" }}>{data.client}</span>}
       </div>
       <div style={{ fontSize: 10.5, color: p.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={data.container || undefined}>
@@ -177,7 +187,7 @@ function InfraNode({ data, selected }: NodeProps<FlowNode>) {
     }}>
       <NodeResizer isVisible={selected} minWidth={140} minHeight={40} color={c} />
       {handles}
-      <div style={{ fontWeight: 700, fontSize: 13 }}>{isInternet ? "🌍" : "🌐"} {data.label}</div>
+      <div style={{ fontWeight: 700, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>{isInternet ? <Earth /> : <Globe />}{data.label}</div>
       {data.subtitle && <div style={{ fontSize: 11, color: p.muted, fontFamily: "ui-monospace, monospace" }}>{data.subtitle}</div>}
     </div>
   );
@@ -301,9 +311,11 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
   const ip = (t: string) => server?.networks.filter((n) => n.ip_type === t).map((n) => n.ip_address.split("/")[0]).join(", ") || "—";
   const sshHost = server?.primary_ip || "";
   const svc = d.kind === "service" ? services[0] : null;
+  const TitleIcon = d.kind === "server" ? ServerIcon : d.kind === "service" ? serviceIcon(d.service_type) : d.kind === "database" ? DatabaseIcon
+    : d.kind === "custom" || d.kind === "note" ? StickyNote : d.kind === "internet" ? Earth : Globe;
 
   return (
-    <Modal wide title={<span>{d.kind === "server" ? "🖧" : d.kind === "service" ? SERVICE_STYLE[d.service_type || "other"]?.icon : d.kind === "database" ? "🛢" : "🌐"} {d.label}</span>} onClose={onClose}>
+    <Modal wide title={<><TitleIcon />{d.label}</>} onClose={onClose}>
       {d.kind === "server" && server && (
         <div className="grid grid-2">
           <dl className="kv">
@@ -324,13 +336,14 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
           </dl>
           <div>
             <h3>Services</h3>
-            {services.length ? services.map((s) => (
-              <div key={s.id} className="row" style={{ marginBottom: 4 }}>
-                <span>{SERVICE_STYLE[s.service_type]?.icon}</span><b>{s.component}</b>
+            {services.length ? services.map((s) => {
+              const SvcIcon = serviceIcon(s.service_type);
+              return <div key={s.id} className="row" style={{ marginBottom: 4 }}>
+                <SvcIcon /><b>{s.component}</b>
                 <span className="muted small">{s.application.name}{s.port ? ` :${s.port}` : ""}</span>
                 <span className="spacer" /><span className="mono small">{s.current_version}</span>
-              </div>
-            )) : <p className="muted small">None recorded</p>}
+              </div>;
+            }) : <p className="muted small">None recorded</p>}
             <h3 style={{ marginTop: 14 }}>Recovery</h3>
             <p className="small" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{server.recovery_instructions || server.backup_policy || <span className="muted">No recovery notes yet</span>}</p>
           </div>
@@ -372,7 +385,7 @@ function NodeDetail({ node, onClose }: { node: FlowNode; onClose: () => void }) 
       {(d.kind === "custom" || d.kind === "note") && <p style={{ whiteSpace: "pre-wrap" }}>{d.text || <span className="muted">No description</span>}</p>}
       {(d.kind === "server" || d.kind === "service") && (
         <>
-          <h3 style={{ marginTop: 18 }}>🔐 Credentials</h3>
+          <h3 style={{ marginTop: 18 }}><Lock /> Credentials</h3>
           {!can("credentials.view") ? <p className="muted small">You don't have permission to see credentials.</p> : creds.length ? (
             <table className="tbl">
               <thead><tr><th>Name</th><th>Type</th><th>Username</th><th>Port</th><th>Password</th></tr></thead>
@@ -512,7 +525,7 @@ function Editor({ clientId, clientName }: { clientId?: number; clientName: strin
       }
       const win = window.open("", "_blank");
       if (!win) return toast("Allow pop-ups to export PDF", true);
-      win.document.write(`<title>${clientName} architecture</title><style>@page{size:landscape;margin:10mm}body{margin:0;font-family:sans-serif}img{width:100%}</style><h3>${clientName} — infrastructure architecture</h3><img src="${url}" onload="setTimeout(()=>window.print(),300)">`);
+      win.document.write(`<title>${clientName} architecture</title><style>@page{size:landscape;margin:10mm}body{margin:0;font-family:"Times New Roman",Times,"Liberation Serif","Nimbus Roman",serif}img{width:100%}</style><h3>${clientName} — infrastructure architecture</h3><img src="${url}" onload="setTimeout(()=>window.print(),300)">`);
       win.document.close();
     } catch (e) {
       toast(`Export failed: ${(e as Error).message}`, true);
@@ -526,25 +539,26 @@ function Editor({ clientId, clientName }: { clientId?: number; clientName: strin
       <div className="card">
         <div className="filters" style={{ alignItems: "center" }}>
           <div className="segmented">
-            <button className={theme === "technical" ? "on" : ""} onClick={() => { setTheme("technical"); setDirty(true); }}>⚡ Technical</button>
-            <button className={theme === "professional" ? "on" : ""} onClick={() => { setTheme("professional"); setDirty(true); }}>📄 Professional</button>
+            <button className={theme === "technical" ? "on" : ""} onClick={() => { setTheme("technical"); setDirty(true); }}><Zap /> Technical</button>
+            <button className={theme === "professional" ? "on" : ""} onClick={() => { setTheme("professional"); setDirty(true); }}><FileText /> Professional</button>
           </div>
           {editable && <>
-            <button className="btn sm" onClick={() => addCustom("custom")}>＋ Box</button>
-            <button className="btn sm" onClick={() => addCustom("note")}>🗒 Note</button>
-            <button className="btn sm" disabled={!selected.length} onClick={rename}>✎ Rename</button>
+            <button className="btn sm" onClick={() => addCustom("custom")}><Plus /> Box</button>
+            <button className="btn sm" onClick={() => addCustom("note")}><StickyNote /> Note</button>
+            <button className="btn sm" disabled={!selected.length} onClick={rename}><Pencil /> Rename</button>
             <label className="btn sm" style={{ cursor: selected.length ? "pointer" : "not-allowed", opacity: selected.length ? 1 : 0.5 }} title="Colour of selected nodes">
-              🎨 Colour <input type="color" disabled={!selected.length} style={{ width: 22, height: 18, padding: 0, border: 0 }} onChange={(e) => recolor(e.target.value)} />
+              <Palette /> Colour <input type="color" disabled={!selected.length} style={{ width: 22, height: 18, padding: 0, border: 0 }} onChange={(e) => recolor(e.target.value)} />
             </label>
-            <button className="btn sm danger" disabled={!selected.length && !selectedEdges.length} onClick={removeSelected}>🗑 Remove</button>
-            <button className="btn sm" onClick={autoLayout}>↻ Regenerate</button>
+            <button className="btn sm danger" disabled={!selected.length && !selectedEdges.length} onClick={removeSelected}><Trash2 /> Remove</button>
+            <button className="btn sm" onClick={autoLayout}><RefreshCw /> Regenerate</button>
           </>}
           <span className="spacer" />
           <span className="small muted">{info.saved_at ? `Saved ${fmtDate(info.saved_at, true)} by ${info.saved_by}` : "Not saved yet — automatic layout"}</span>
-          <button className="btn sm" onClick={() => exportImage("png")}>⇩ PNG</button>
-          <button className="btn sm" onClick={() => exportImage("svg")}>⇩ SVG</button>
-          <button className="btn sm" onClick={() => exportImage("pdf")}>⇩ PDF</button>
-          {editable && <button className="btn sm primary" onClick={save}>{dirty ? "● " : ""}Save layout</button>}
+          <button className="btn sm" onClick={() => exportImage("png")}><Download /> PNG</button>
+          <button className="btn sm" onClick={() => exportImage("svg")}><Download /> SVG</button>
+          <button className="btn sm" onClick={() => exportImage("pdf")}><Download /> PDF</button>
+          {editable && <button className="btn sm primary" onClick={save} title={dirty ? "You have unsaved changes" : undefined}>
+            {dirty && <span className="unsaved-dot" aria-label="Unsaved changes" />}Save layout</button>}
         </div>
         <div className="arch-flow" style={{ height: "calc(100vh - 280px)", minHeight: 520, background: p.bg, borderRadius: "0 0 10px 10px" }}>
           <ReactFlow<FlowNode, Edge>
@@ -568,9 +582,13 @@ function Editor({ clientId, clientName }: { clientId?: number; clientName: strin
           </ReactFlow>
         </div>
         <div className="filters" style={{ borderTop: "1px solid var(--border)", borderBottom: 0, gap: 14 }}>
-          {legend.map(([k, s]) => <span key={k} className="small"><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: s.color, marginRight: 4 }} />{s.icon} {s.label}</span>)}
+          {legend.map(([k, s]) => <span key={k} className="small row" style={{ gap: 5 }}><span className="swatch" style={{ background: s.color }} /><s.icon size={14} />{s.label}</span>)}
           <span className="spacer" />
-          <span className="small"><b style={{ color: EDGE_COLOR.proxy }}>━</b> Nginx route · <b style={{ color: EDGE_COLOR.db }}>╍</b> database · <b style={{ color: EDGE_COLOR.dependency }}>━</b> dependency · <b style={{ color: EDGE_COLOR.manual }}>━</b> manual</span>
+          <span className="small row wrap" style={{ gap: 10 }}>
+            {([["proxy", "Nginx route"], ["db", "database"], ["dependency", "dependency"], ["manual", "manual"]] as const).map(([k, label]) => (
+              <span key={k} className="chart-key"><i className={k === "db" ? "dash" : ""} style={{ borderColor: EDGE_COLOR[k] }} />{label}</span>
+            ))}
+          </span>
           {summary && <span className="small muted">{summary.servers} servers ({summary.shared_servers} shared) · {summary.instances} apps · {summary.databases} DBs · {summary.domains} domains</span>}
           <span className="small muted">Double-click a node for details · drag between handles to connect</span>
         </div>

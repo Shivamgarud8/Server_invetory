@@ -1,5 +1,6 @@
 /** Release groups and deployment groups share one editor: a name plus a list of members.
  *  A member is a client, a server, or a client on one server. */
+import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -98,12 +99,12 @@ export function GroupEditor({ kind, group, onClose, onSaved }: {
                     {(servers || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select></td>
                   <td><input value={m.label} onChange={(e) => setRow(i, "label", e.target.value)} /></td>
-                  <td className="right"><button className="icon-btn" aria-label="Remove member" onClick={() => setMembers((ms) => ms.filter((_, j) => j !== i))}>✕</button></td>
+                  <td className="right"><button className="icon-btn" aria-label="Remove member" title="Remove member" onClick={() => setMembers((ms) => ms.filter((_, j) => j !== i))}><X /></button></td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setMembers((ms) => [...ms, { server_id: "", client_id: "", label: "" }])}>+ Add member</button>
+          <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setMembers((ms) => [...ms, { server_id: "", client_id: "", label: "" }])}><Plus /> Add member</button>
         </div>
       </div>
     </Modal>

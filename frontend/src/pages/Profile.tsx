@@ -1,3 +1,4 @@
+import { ShieldCheck } from "lucide-react";
 import { Fragment, useState, type FormEvent } from "react";
 import { PageHead } from "../components/Layout";
 import { StrengthMeter } from "../components/PasswordGenerator";
@@ -83,7 +84,7 @@ export function Profile() {
           <h2>Two-factor authentication</h2>
           {me.totp_enabled ? (
             <form className="grid" style={{ gap: 12 }} onSubmit={disableMfa}>
-              <div className="alert info">✓ 2FA is enabled on your account.</div>
+              <div className="alert info"><ShieldCheck /> 2FA is enabled on your account.</div>
               <Field label="Password"><input type="password" value={disablePw} onChange={(e) => setDisablePw(e.target.value)} required /></Field>
               <Field label="Current code"><input className="mono" inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} required /></Field>
               <div><button className="btn danger">Disable 2FA</button></div>

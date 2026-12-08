@@ -1,3 +1,4 @@
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { PageHead } from "../components/Layout";
 import { Field, Modal, useUi } from "../components/ui";
@@ -58,13 +59,13 @@ function LookupCard<T extends { id: number; name: string }>({ kind, title, blank
 
   return (
     <div className="card">
-      <div className="card-head"><h2>{title}</h2><span className="spacer" /><button className="btn sm" onClick={() => setEditing({ ...blank } as Partial<T>)}>+ Add</button></div>
+      <div className="card-head"><h2>{title}</h2><span className="spacer" /><button className="btn sm" onClick={() => setEditing({ ...blank } as Partial<T>)}><Plus /> Add</button></div>
       <ul className="feed">
         {data?.map((x) => (
           <li key={x.id} style={{ alignItems: "center" }}>
             <span className="row" style={{ flex: 1 }}>{render(x)}</span>
-            <button className="icon-btn" onClick={() => setEditing({ ...x })}>✎</button>
-            {!(x as { is_system?: boolean }).is_system && <button className="icon-btn" onClick={() => remove(x)}>🗑</button>}
+            <button className="icon-btn" title="Edit" aria-label="Edit" onClick={() => setEditing({ ...x })}><Pencil /></button>
+            {!(x as { is_system?: boolean }).is_system && <button className="icon-btn" title="Delete" aria-label="Delete" onClick={() => remove(x)}><Trash2 /></button>}
           </li>
         ))}
       </ul>

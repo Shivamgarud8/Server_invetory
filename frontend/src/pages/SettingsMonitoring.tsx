@@ -1,7 +1,7 @@
 /** Settings → SSL thresholds and monitoring integrations (Prometheus, Grafana, Uptime Kuma). Tokens are write-only. */
 import { useEffect, useState } from "react";
 import { resetIntegrationLinks } from "../components/monitoring";
-import { Field, useUi } from "../components/ui";
+import { Field, StatusIcon, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useLoad } from "../lib/hooks";
 
@@ -93,7 +93,7 @@ function IntegrationCard({ kind, title, help, initial }: { kind: Kind; title: st
   return (
     <div className="card card-pad">
       <div className="row"><h2 style={{ margin: 0 }}>{title}</h2><span className="spacer" />
-        <span className={`badge ${f.enabled && f.url ? "ok" : "gray"}`}>{f.enabled && f.url ? "● enabled" : "not configured"}</span></div>
+        <span className={`badge ${f.enabled && f.url ? "ok" : "gray"}`}>{f.enabled && f.url ? <><StatusIcon tone="ok" /> enabled</> : "not configured"}</span></div>
       <p className="small muted">{help}</p>
       <div className="form-grid">
         <label className="check full"><input type="checkbox" checked={f.enabled} onChange={(e) => set("enabled", e.target.checked)} /> Enabled</label>

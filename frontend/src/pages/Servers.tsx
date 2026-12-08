@@ -1,3 +1,4 @@
+import { ClipboardPaste, Download, FileJson, Plus, Radar, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
@@ -59,9 +60,9 @@ export function Servers({ clientId, embedded }: { clientId?: number; embedded?: 
 
   const actions = (
     <>
-      <button className="btn" disabled={checking || !data?.length} onClick={checkNow}>{checking ? "Checking…" : "📡 Check status"}</button>
-      <button className="btn" onClick={() => download("/servers/export", params).catch((e) => toast(e.message, true))}>⇩ Export CSV</button>
-      {can("servers.create") && <button className="btn primary" onClick={() => setEditing("new")}>+ Add Server</button>}
+      <button className="btn" disabled={checking || !data?.length} onClick={checkNow}>{checking ? "Checking…" : <><Radar /> Check status</>}</button>
+      <button className="btn" onClick={() => download("/servers/export", params).catch((e) => toast(e.message, true))}><Download /> Export CSV</button>
+      {can("servers.create") && <button className="btn primary" onClick={() => setEditing("new")}><Plus /> Add Server</button>}
     </>
   );
 
@@ -76,7 +77,7 @@ export function Servers({ clientId, embedded }: { clientId?: number; embedded?: 
           <select value={env} onChange={(e) => setEnv(e.target.value)}><option value="">All environments</option>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
           <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Any status</option>{SERVER_STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
           <select value={tag} onChange={(e) => setTag(e.target.value)}><option value="">All tags</option>{lk.tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-          <select value={role} onChange={(e) => setRole(e.target.value)}><option value="">All roles</option><option value="none">⚠ No role yet</option>{lk.serverRoles.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}</select>
+          <select value={role} onChange={(e) => setRole(e.target.value)}><option value="">All roles</option><option value="none">No role yet</option>{lk.serverRoles.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}</select>
           <span className="spacer" />
           <span className="muted small" style={{ alignSelf: "center" }}>{data?.length ?? 0} servers</span>
         </div>
@@ -204,8 +205,8 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
   return (
     <Modal wide title={initial ? `Edit ${initial.name}` : "Add server"} onClose={onClose}
       footer={<>
-        <button type="button" className="btn" onClick={() => setFacts(true)}>⚡ Paste server facts</button>
-        <button type="button" className="btn" onClick={() => setJsonOpen(true)}>{"{ }"} Import JSON</button>
+        <button type="button" className="btn" onClick={() => setFacts(true)}><ClipboardPaste /> Paste server facts</button>
+        <button type="button" className="btn" onClick={() => setJsonOpen(true)}><FileJson /> Import JSON</button>
         <span className="spacer" />
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn primary" form="srv-form" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
@@ -251,12 +252,12 @@ export function ServerForm({ initial, defaultClientId, onClose, onSaved }: { ini
               <input className="mono" placeholder="10.80.0.13" value={n.ip_address} onChange={(e) => netSet(i, "ip_address", e.target.value)} />
               <input placeholder="Label (eth0, NetBird…)" value={n.label} onChange={(e) => netSet(i, "label", e.target.value)} style={{ maxWidth: 180 }} />
               <label className="check nowrap" title="Main address used for SSH and checks"><input type="radio" name="primary-ip" checked={n.is_primary} onChange={() => setPrimary(i)} /> Primary</label>
-              <button type="button" className="icon-btn" aria-label="Remove IP" onClick={() => set("networks", f.networks.filter((_, j) => j !== i))}>✕</button>
+              <button type="button" className="icon-btn" aria-label="Remove IP" title="Remove IP" onClick={() => set("networks", f.networks.filter((_, j) => j !== i))}><X /></button>
             </div>
           ))}
           <div className="row wrap">
             {(["private", "public", "vpn", "additional"] as const).map((t) => (
-              <button key={t} type="button" className="btn sm" onClick={() => set("networks", [...f.networks, { ip_type: t, ip_address: "", label: t === "vpn" ? "NetBird" : "", is_primary: false }])}>+ {IP_TYPE_LABEL[t]}</button>
+              <button key={t} type="button" className="btn sm" onClick={() => set("networks", [...f.networks, { ip_type: t, ip_address: "", label: t === "vpn" ? "NetBird" : "", is_primary: false }])}><Plus /> {IP_TYPE_LABEL[t]}</button>
             ))}
           </div>
           <p className="small muted" style={{ margin: 0 }}>Add only the addresses the server really has. If you don't mark a primary, the private IP is used, then VPN, then public.</p>
