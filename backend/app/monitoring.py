@@ -11,10 +11,13 @@ read the peer certificate, compute remaining days, classify by thresholds) with 
 
 Statuses (colours per CLAUDE.md rule 8):
   SSL     valid (green) · expiring (yellow, ≤ largest threshold) · expired, invalid (red) · unknown (grey: no
-          check yet, or the host could not be reached over TLS)
+          check yet, or the host could not be reached over TLS) · not_used (grey: an http domain)
   Uptime  up · down (DNS failure, connection error, timeout, TLS failure or HTTP 5xx, after one retry)
+
+Each domain is checked over the protocol chosen for it (http or https); the certificate is only read for https.
 """
 
+import re
 import socket
 import ssl
 import time
@@ -34,6 +37,11 @@ SSL_KEY = "ssl"
 DEFAULT_SSL = {"thresholds": [30, 15, 7, 3], "check_hours": 12, "history_days": 365}
 
 SSL_STATUSES = ("valid", "expiring", "expired", "invalid", "unknown")
+SSL_NOT_USED = "not_used"  # shown for http domains: no certificate to check
+SCHEME_HTTP, SCHEME_HTTPS = "http", "https"
+PORT_FOR_SCHEME = {SCHEME_HTTP: 80, SCHEME_HTTPS: 443}
+MONITOR_PREFIX = "Domain "  # unnamed monitors are numbered: Domain 1, Domain 2…
+_AUTO_MONITOR = re.compile(rf"^{re.escape(MONITOR_PREFIX)}(\d+)$")
 UPTIME_UP, UPTIME_DOWN = "up", "down"
 # Domain.health_status keeps the portal-wide health words used by servers and the dashboard
 HEALTH_FOR_UPTIME = {UPTIME_UP: "healthy", UPTIME_DOWN: "critical"}
@@ -136,15 +144,30 @@ def check_ssl(host: str, thresholds: list[int], now: datetime | None = None, por
 # ---------------------------------------------------------------- uptime
 
 
-def _uptime_once(host: str) -> dict:
+def uses_ssl(d: Domain) -> bool:
+    return (d.scheme or SCHEME_HTTPS) == SCHEME_HTTPS
+
+
+def is_auto_monitor_name(name: str | None) -> bool:
+    return bool(name and _AUTO_MONITOR.match(name))
+
+
+def next_monitor_name(db: Session) -> str:
+    """The next free automatic monitor name (one more than the highest "Domain N")."""
+    names = db.scalars(select(Domain.monitor_name).where(Domain.monitor_name.like(f"{MONITOR_PREFIX}%")))
+    nums = [int(m.group(1)) for n in names if n and (m := _AUTO_MONITOR.match(n))]
+    return f"{MONITOR_PREFIX}{max(nums, default=0) + 1}"
+
+
+def _uptime_once(host: str, scheme: str = SCHEME_HTTPS) -> dict:
     try:
-        ip = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)[0][4][0]
+        ip = socket.getaddrinfo(host, PORT_FOR_SCHEME[scheme], proto=socket.IPPROTO_TCP)[0][4][0]
     except (socket.gaierror, UnicodeError):
         return {"status": UPTIME_DOWN, "dns_ok": False, "error": "DNS does not resolve"}
     res = {"dns_ok": True, "resolved_ip": ip[:64]}
     t0 = time.perf_counter()
     try:
-        r = httpx.get(f"https://{host}/", timeout=HTTP_TIMEOUT, follow_redirects=True)
+        r = httpx.get(f"{scheme}://{host}/", timeout=HTTP_TIMEOUT, follow_redirects=True)
     except httpx.TimeoutException:
         return {**res, "status": UPTIME_DOWN, "error": f"Timed out after {HTTP_TIMEOUT}s"}
     except httpx.ConnectError as e:
@@ -165,11 +188,11 @@ def _uptime_once(host: str) -> dict:
     return {**res, "status": UPTIME_UP}
 
 
-def check_uptime(host: str) -> dict:
-    res = _uptime_once(host)
+def check_uptime(host: str, scheme: str = SCHEME_HTTPS) -> dict:
+    res = _uptime_once(host, scheme)
     if res["status"] == UPTIME_DOWN and res.get("dns_ok") is not False:
         time.sleep(RETRY_DELAY)  # one retry: a single dropped connection is not an outage
-        res = _uptime_once(host)
+        res = _uptime_once(host, scheme)
     return res
 
 
@@ -192,7 +215,8 @@ def _apply_uptime(db: Session, d: Domain, r: dict, now: datetime) -> None:
     d.dns_ok, d.resolved_ip = r.get("dns_ok"), r.get("resolved_ip")
     d.http_status, d.latency_ms = r.get("http_status"), r.get("latency_ms")
     d.health_status = HEALTH_FOR_UPTIME[r["status"]]
-    d.health_detail = (f"HTTPS {r['http_status']} in {r['latency_ms']} ms" if up else r.get("error") or "Down")[:255]
+    proto = (d.scheme or SCHEME_HTTPS).upper()
+    d.health_detail = (f"{proto} {r['http_status']} in {r['latency_ms']} ms" if up else r.get("error") or "Down")[:255]
     d.health_checked_at = now
     if up:
         d.last_ok_at = now
@@ -219,9 +243,9 @@ def monitor_domains(db: Session, domains: list[Domain], *, force_ssl: bool = Fal
     now = now or datetime.now(timezone.utc)
     cfg = ssl_settings(db)
     thresholds = [int(t) for t in cfg["thresholds"]]
-    ssl_targets = [d for d in domains if force_ssl or ssl_due(d, cfg, now)]
+    ssl_targets = [d for d in domains if uses_ssl(d) and (force_ssl or ssl_due(d, cfg, now))]
     with ThreadPoolExecutor(max_workers=16) as pool:
-        up_res = list(pool.map(lambda d: check_uptime(d.name), domains))
+        up_res = list(pool.map(lambda d: check_uptime(d.name, d.scheme or SCHEME_HTTPS), domains))
         ssl_res = list(pool.map(lambda d: check_ssl(d.name, thresholds, now), ssl_targets))
     for d, r in zip(domains, up_res):
         _apply_uptime(db, d, r, now)
@@ -282,7 +306,11 @@ def uptime_stats(db: Session, domain_ids: list[int], since: datetime) -> dict[in
 def ssl_view(d: Domain, cfg: dict, today: date | None = None) -> dict:
     """SSL fields as shown to users. Days left and status are recomputed against today and the current thresholds,
     so a certificate checked as valid turns "expiring" once it crosses a threshold. A failed last check (unknown) or an
-    untrusted certificate (invalid) stays as checked. source: checked | manual | none."""
+    untrusted certificate (invalid) stays as checked. source: checked | manual | none. An http domain has no
+    certificate: not_used."""
+    if not uses_ssl(d):
+        return {"ssl_status": SSL_NOT_USED, "ssl_source": "none", "ssl_days_left": None, "ssl_threshold": None,
+                "ssl_next_check_at": None}
     thresholds = [int(t) for t in cfg["thresholds"]]
     left = days_left(d, today)
     source = "checked" if d.ssl_checked_at and d.ssl_issuer else ("manual" if d.ssl_expires_at else "none")

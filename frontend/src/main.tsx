@@ -12,6 +12,7 @@ import { Backup } from "./pages/Backup";
 import { ClientWorkspace, Clients } from "./pages/Clients";
 import { DEPLOY_PERMS, DeployRequests } from "./pages/DeployRequests";
 import { Domains } from "./pages/Domains";
+import { MonitorDetail } from "./pages/MonitorDetail";
 import { Monitoring } from "./pages/Monitoring";
 import { Reports } from "./pages/Reports";
 import { Credentials } from "./pages/Credentials";
@@ -59,6 +60,7 @@ function App() {
         <Route path="domains" element={<Guard perm="clients.view"><Domains /></Guard>} />
         <Route path="architecture" element={<Guard all={ARCHITECTURE_PERMS}><ArchitecturePage /></Guard>} />
         <Route path="monitoring" element={<Guard perm="servers.view"><Monitoring /></Guard>} />
+        <Route path="monitoring/domains/:id" element={<Guard perm="monitoring.view"><MonitorDetail /></Guard>} />
         <Route path="backup" element={<Guard perm="backup.export"><Backup /></Guard>} />
         <Route path="reports" element={<Guard perm="reports.manage"><Reports /></Guard>} />
         <Route path="credentials" element={<Guard perm="credentials.view"><Credentials /></Guard>} />

@@ -753,6 +753,9 @@ class DependencyOut(ORM):
 
 class DomainIn(BaseModel):
     name: str = Field(min_length=1, max_length=255)
+    scheme: str = Field(default="https", pattern=r"^(http|https)$")
+    # Empty = the next free "Domain N"
+    monitor_name: str | None = Field(default=None, max_length=128)
     client_id: int | None = None
     environment_id: int | None = None
     server_id: int | None = None
@@ -766,12 +769,24 @@ class DomainIn(BaseModel):
     monitor_enabled: bool = True
     check_interval_min: int = Field(default=10, ge=1, le=1440)
 
-    _b = field_validator("target", "dns_provider", "ssl_provider", "purpose", "notes", mode="before")(_blank_to_none)
+    _b = field_validator("target", "dns_provider", "ssl_provider", "purpose", "notes", "monitor_name",
+                         mode="before")(_blank_to_none)
 
     @field_validator("name")
     @classmethod
     def _lower(cls, v: str) -> str:
-        return v.strip().lower()
+        v = v.strip().lower()
+        for prefix in ("https://", "http://"):  # pasted with the protocol: keep only the host
+            if v.startswith(prefix):
+                v = v[len(prefix):]
+        return v.rstrip("/")
+
+
+class MonitorUpdateIn(BaseModel):
+    monitor_name: str | None = Field(default=None, max_length=128)
+    monitor_enabled: bool | None = None
+
+    _b = field_validator("monitor_name", mode="before")(_blank_to_none)
 
 
 class RouteIn(BaseModel):
@@ -796,6 +811,8 @@ class RouteOut(ORM):
 class DomainOut(ORM):
     id: int
     name: str
+    scheme: str
+    monitor_name: str | None
     client: ClientBrief | None
     environment: EnvironmentOut | None
     server: ServerBrief | None

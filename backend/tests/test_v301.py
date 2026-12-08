@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app import monitoring
 from app.db import engine
 from app.main import app
 from app.routers import auth as auth_router
@@ -213,3 +214,135 @@ def test_ssh_token_needs_view_password(admin, ssh_cred):
     c.post("/api/auth/login", json={"username": "viewer301", "password": pw})
     c.post("/api/auth/change-password", json={"current_password": pw, "new_password": "An0ther!Passw0rd#"})
     assert c.post(f"/api/credentials/{ssh_cred}/ssh-token").status_code == 403
+
+
+# ---------------------------------------------------------------- G. domains and monitoring
+
+UP200 = {"status": "up", "dns_ok": True, "resolved_ip": "192.0.2.10", "http_status": 200, "latency_ms": 5}
+
+
+def _mon_row(admin, domain_id):
+    return next(d for d in admin.get("/api/monitoring/domains").json()["domains"] if d["id"] == domain_id)
+
+
+def test_domain_protocol_and_numbered_monitor_names(admin):
+    a = admin.post("/api/domains", json={"name": "https://One.G301.example.com/"})
+    assert a.status_code == 201, a.text
+    a = a.json()
+    b = admin.post("/api/domains", json={"name": "two.g301.example.com", "monitor_name": "Shop"}).json()
+    c = admin.post("/api/domains", json={"name": "three.g301.example.com", "scheme": "http"}).json()
+    # the protocol typed with the name is dropped from the host; unnamed monitors are numbered
+    assert (a["name"], a["scheme"], a["monitor_name"]) == ("one.g301.example.com", "https", "Domain 2")
+    assert b["monitor_name"] == "Shop"
+    assert (c["scheme"], c["monitor_name"]) == ("http", "Domain 3")
+    # an edit without a name keeps the number; clearing a custom name gives the next free number
+    assert admin.put(f"/api/domains/{a['id']}", json={"name": a["name"]}).json()["monitor_name"] == "Domain 2"
+    r = admin.put(f"/api/domains/{b['id']}", json={"name": b["name"], "monitor_name": " "})
+    assert r.json()["monitor_name"] == "Domain 4"
+    assert admin.post("/api/domains", json={"name": "x.g301.example.com", "scheme": "ftp"}).status_code == 422
+
+
+def test_http_domain_is_checked_over_http_without_ssl(admin, monkeypatch):
+    up_calls, ssl_calls = [], []
+    monkeypatch.setattr(monitoring, "check_uptime", lambda host, scheme="https": up_calls.append((host, scheme)) or UP200)
+    monkeypatch.setattr(monitoring, "check_ssl", lambda host, th, now=None, port=443: ssl_calls.append(host) or {
+        "status": "unknown", "error": "should not run"})
+    d = admin.post("/api/domains", json={"name": "plain.g301.example.com", "scheme": "http"}).json()
+    r = admin.post(f"/api/monitoring/domains/{d['id']}/recheck")
+    assert r.status_code == 200 and r.json()["ssl_status"] == "not_used"
+    assert up_calls == [("plain.g301.example.com", "http")] and ssl_calls == []
+    row = _mon_row(admin, d["id"])
+    assert (row["scheme"], row["monitor_name"], row["ssl_status"]) == ("http", d["monitor_name"], "not_used")
+    assert row["health_detail"] == "HTTP 200 in 5 ms" and row["ssl_days_left"] is None
+    # switching to https forgets the http results and checks again soon, now with SSL
+    r = admin.put(f"/api/domains/{d['id']}", json={"name": d["name"], "scheme": "https"})
+    assert r.status_code == 200 and r.json()["scheme"] == "https"
+    row = _mon_row(admin, d["id"])
+    assert row["http_status"] is None and row["next_check_at"] is None and row["ssl_status"] == "unknown"
+    admin.post(f"/api/monitoring/domains/{d['id']}/recheck")
+    assert up_calls[-1] == ("plain.g301.example.com", "https") and ssl_calls == ["plain.g301.example.com"]
+
+
+def test_monitor_rename_and_pause(admin):
+    d = admin.post("/api/domains", json={"name": "rename.g301.example.com"}).json()
+    url = f"/api/monitoring/domains/{d['id']}"
+    r = admin.put(url, json={"monitor_name": "Main shop"})
+    assert r.status_code == 200 and r.json()["monitor_name"] == "Main shop"
+    auto = admin.put(url, json={"monitor_name": ""}).json()["monitor_name"]
+    assert auto.startswith("Domain ")
+    assert admin.put(url, json={"monitor_name": None}).json()["monitor_name"] == auto  # already numbered: kept
+    r = admin.put(url, json={"monitor_enabled": False})
+    assert r.json() == {"id": d["id"], "monitor_name": auto, "monitor_enabled": False}
+    assert _mon_row(admin, d["id"])["monitor_enabled"] is False
+    admin.put(url, json={"monitor_enabled": True})
+    row = _mon_row(admin, d["id"])
+    assert row["monitor_enabled"] is True and row["next_check_at"] is None
+    one = admin.get(url)
+    assert one.status_code == 200 and one.json()["domain"]["monitor_name"] == auto and "thresholds" in one.json()
+    actions = [e["action"] for e in admin.get("/api/audit-logs", params={"page_size": 20}).json()["items"]]
+    assert actions.count("MONITOR_UPDATED") == 4  # the unchanged rename is not logged
+    assert admin.put("/api/monitoring/domains/999999", json={"monitor_enabled": False}).status_code == 404
+
+
+def test_monitor_update_needs_manage_or_client_update(admin):
+    d = admin.post("/api/domains", json={"name": "perm.g301.example.com"}).json()
+    roles = {r["name"]: r["id"] for r in admin.get("/api/roles").json()}
+    pw = "S0me!Passw0rd#v"
+    r = admin.post("/api/users", json={"username": "viewer301g", "full_name": "v", "password": pw,
+                                       "must_change_password": False, "role_ids": [roles["Viewer"]],
+                                       "all_environments": True})
+    assert r.status_code == 201, r.text
+    auth_router._attempts.clear()
+    with TestClient(app, headers=H) as c:
+        assert c.post("/api/auth/login", json={"username": "viewer301g", "password": pw}).status_code == 200
+        assert c.get("/api/monitoring/domains").status_code == 200
+        assert c.put(f"/api/monitoring/domains/{d['id']}", json={"monitor_enabled": False}).status_code == 403
+
+
+def test_wizard_domain_typed_with_http(admin, env_id):
+    cid = admin.post("/api/clients", json={"name": "Wiz Http"}).json()["id"]
+    body = {"template": "single",
+            "servers": [{"name": "wiz-http-01", "roles": ["proxy"], "environment_id": env_id}],
+            "domains": [{"server_index": 0, "name": "http://Plain.Wiz.example.com"},
+                        {"server_index": 0, "name": "secure.wiz.example.com"}]}
+    r = admin.post(f"/api/clients/{cid}/apply-template", json=body)
+    assert r.status_code == 200 and r.json()["domains"] == 2, r.text
+    got = {d["name"]: d["scheme"] for d in admin.get("/api/domains", params={"client_id": cid}).json()}
+    assert got == {"plain.wiz.example.com": "http", "secure.wiz.example.com": "https"}
+
+
+def test_backup_carries_301_fields(admin, env_id):
+    r = admin.post("/api/servers", json=server_body(env_id, "bk-301", roles=["cache"], role_details={"redis": {"port": 6380}},
+                                                     spec={"extra_storage_gb": 50}))
+    assert r.status_code == 201, r.text
+    r = admin.get("/api/backup/inventory")
+    assert r.status_code == 200, r.text
+    inv = r.json()["data"]
+    dom = next(d for d in inv["domains"] if d["name"] == "three.g301.example.com")
+    assert (dom["scheme"], dom["monitor_name"]) == ("http", "Domain 3")
+    srv = next(s for s in inv["servers"] if s["name"] == "bk-301")
+    assert srv["role_details"]["redis"]["port"] == 6380 and srv["spec"]["extra_storage_gb"] == 50
+    nginx = next(s for s in inv["servers"] if s["name"] == "wiz-nginx")
+    assert nginx["client_usage"] == {"Wiz B": "dedicated"}
+    assert all("kind" in c and "email" in c for c in inv["credentials"])
+
+
+def test_restore_of_an_older_bundle_marks_ssh_logins(admin, env_id):
+    import json
+    r = admin.get("/api/backup/inventory").json()
+    data = r["data"]
+    data["credentials"] = [{"key": f"old-root|{data['environments'][0]['name']}|root", "name": "old-root",
+                            "type": "SSH", "environment": data["environments"][0]["name"], "username": "root",
+                            "host": "10.1.2.3", "port": 22, "client": None, "server": None, "linked_service": None,
+                            "tags": []}]
+    for k in ("servers", "domains", "clients"):
+        data[k] = []
+    from app.backup import checksum
+    r["manifest"]["checksum_sha256"] = checksum(data)
+    raw = json.dumps(r)
+    plan = admin.post("/api/backup/import/preview", files={"file": ("old.json", raw)})
+    assert plan.status_code == 200, plan.text
+    r = admin.post("/api/backup/import/apply", files={"file": ("old.json", raw)}, data={"mode": "merge", "current_password": NEW_PW})
+    assert r.status_code == 200, r.text
+    c = next(c for c in admin.get("/api/credentials").json() if c["name"] == "old-root")
+    assert (c["kind"], c["auth_method"]) == ("ssh", "password")

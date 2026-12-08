@@ -7,11 +7,11 @@ from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session
 
 from .. import integrations, monitoring, reports
-from ..audit import audit
+from ..audit import audit, diff
 from ..db import get_db
 from ..deps import Principal, require
 from ..models import DowntimeEvent, Domain, Server, SslCheck, UptimeCheck
-from ..schemas import IntegrationIn, SslSettingsIn
+from ..schemas import IntegrationIn, MonitorUpdateIn, SslSettingsIn
 from .clients import _domain_q
 from .common import scope
 from .servers import get_server_scoped
@@ -36,12 +36,7 @@ def _brief(x):
 # ---------------------------------------------------------------- domains: SSL + uptime
 
 
-@router.get("/monitoring/domains")
-def monitored_domains(client_id: int | None = None, db: Session = Depends(get_db),
-                      p: Principal = Depends(require("monitoring.view"))):
-    domains = list(db.scalars(_domain_q(p, client_id, None)).unique())
-    cfg = monitoring.ssl_settings(db)
-    now = datetime.now(timezone.utc)
+def _monitor_rows(db: Session, domains: list[Domain], cfg: dict, now: datetime) -> list[dict]:
     ids = [d.id for d in domains]
     stats = {w: monitoring.uptime_stats(db, ids, now - span) for w, span in UPTIME_WINDOWS.items()}
     open_events = dict(db.execute(select(DowntimeEvent.domain_id, DowntimeEvent.started_at).where(
@@ -49,7 +44,8 @@ def monitored_domains(client_id: int | None = None, db: Session = Depends(get_db
     out = []
     for d in domains:
         out.append({
-            "id": d.id, "name": d.name, "client": _brief(d.client), "server": _brief(d.server),
+            "id": d.id, "name": d.name, "scheme": d.scheme, "monitor_name": d.monitor_name,
+            "client": _brief(d.client), "server": _brief(d.server),
             "environment": _brief(d.environment), "monitor_enabled": d.monitor_enabled,
             "check_interval_min": d.check_interval_min, "next_check_at": d.next_check_at,
             "health_status": d.health_status, "health_detail": d.health_detail, "checked_at": d.health_checked_at,
@@ -62,7 +58,25 @@ def monitored_domains(client_id: int | None = None, db: Session = Depends(get_db
             "ssl_expires_at": d.ssl_expires_at, "ssl_checked_at": d.ssl_checked_at, "ssl_error": d.ssl_error,
             "https_ok": d.https_ok, **monitoring.ssl_view(d, cfg, now.date()),
         })
-    return {"thresholds": cfg["thresholds"], "check_hours": cfg["check_hours"], "domains": out}
+    return out
+
+
+@router.get("/monitoring/domains")
+def monitored_domains(client_id: int | None = None, db: Session = Depends(get_db),
+                      p: Principal = Depends(require("monitoring.view"))):
+    domains = list(db.scalars(_domain_q(p, client_id, None)).unique())
+    cfg = monitoring.ssl_settings(db)
+    rows = _monitor_rows(db, domains, cfg, datetime.now(timezone.utc))
+    return {"thresholds": cfg["thresholds"], "check_hours": cfg["check_hours"], "domains": rows}
+
+
+@router.get("/monitoring/domains/{domain_id}")
+def monitored_domain(domain_id: int, db: Session = Depends(get_db), p: Principal = Depends(require("monitoring.view"))):
+    """One monitor, for its own page."""
+    d = _domain_scoped(db, p, domain_id)
+    cfg = monitoring.ssl_settings(db)
+    row = _monitor_rows(db, [d], cfg, datetime.now(timezone.utc))[0]
+    return {"thresholds": cfg["thresholds"], "check_hours": cfg["check_hours"], "domain": row}
 
 
 @router.post("/monitoring/domains/{domain_id}/recheck")
@@ -73,7 +87,33 @@ def recheck_domain(domain_id: int, request: Request, db: Session = Depends(get_d
     audit(db, request, "DOMAIN_RECHECKED", p.user, entity_type="domain", entity_id=d.id, entity_label=d.name,
           details={"ssl_status": d.ssl_status, "health": d.health_status})
     db.commit()
-    return {**res, "ssl_status": d.ssl_status, "health_status": d.health_status, "detail": d.health_detail}
+    ssl_status = d.ssl_status if monitoring.uses_ssl(d) else monitoring.SSL_NOT_USED
+    return {**res, "ssl_status": ssl_status, "health_status": d.health_status, "detail": d.health_detail}
+
+
+@router.put("/monitoring/domains/{domain_id}")
+def update_monitor(domain_id: int, body: MonitorUpdateIn, request: Request, db: Session = Depends(get_db),
+                   p: Principal = Depends(require("monitoring.view"))):
+    """Rename a monitor (blank = the next "Domain N") or pause / resume its checks."""
+    if not (p.can("monitoring.manage") or p.can("clients.update")):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: monitoring.manage or clients.update")
+    d = _domain_scoped(db, p, domain_id)
+    before = {"monitor_name": d.monitor_name, "monitor_enabled": d.monitor_enabled}
+    if "monitor_name" in body.model_fields_set:
+        if body.monitor_name:
+            d.monitor_name = body.monitor_name
+        elif not monitoring.is_auto_monitor_name(d.monitor_name):
+            d.monitor_name = monitoring.next_monitor_name(db)
+    if body.monitor_enabled is not None and body.monitor_enabled != d.monitor_enabled:
+        d.monitor_enabled = body.monitor_enabled
+        if d.monitor_enabled:
+            d.next_check_at = None  # resumed: checked on the next scheduler tick
+    changes = diff(before, {"monitor_name": d.monitor_name, "monitor_enabled": d.monitor_enabled})
+    if changes:
+        audit(db, request, "MONITOR_UPDATED", p.user, entity_type="domain", entity_id=d.id, entity_label=d.name,
+              details=changes)
+    db.commit()
+    return {"id": d.id, "monitor_name": d.monitor_name, "monitor_enabled": d.monitor_enabled}
 
 
 @router.get("/monitoring/domains/{domain_id}/ssl-checks")
@@ -121,7 +161,8 @@ def downtime_events(domain_id: int | None = None, days: int = Query(30, ge=1, le
     if domain_id:
         stmt = stmt.where(DowntimeEvent.domain_id == domain_id)
     now = datetime.now(timezone.utc)
-    return [{"id": e.id, "domain": _brief(e.domain), "client": _brief(e.domain.client), "started_at": e.started_at,
+    return [{"id": e.id, "domain": {**_brief(e.domain), "monitor_name": e.domain.monitor_name},
+             "client": _brief(e.domain.client), "started_at": e.started_at,
              "ended_at": e.ended_at, "cause": e.cause,
              "duration_s": int(((e.ended_at or now) - e.started_at).total_seconds())}
             for e in db.scalars(stmt).unique()]

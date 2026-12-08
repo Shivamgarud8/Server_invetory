@@ -152,7 +152,7 @@ def test_domain_monitoring_flow(admin, monkeypatch):
         {"status": "up", "dns_ok": True, "resolved_ip": "203.0.113.7", "http_status": 200, "latency_ms": 85},
         {"status": "up", "dns_ok": True, "resolved_ip": "203.0.113.7", "http_status": 200, "latency_ms": 95},
     ]
-    monkeypatch.setattr(monitoring, "check_uptime", lambda host: results.pop(0) if len(results) > 1 else results[0])
+    monkeypatch.setattr(monitoring, "check_uptime", lambda host, scheme="https": results.pop(0) if len(results) > 1 else results[0])
     expiry = NOW + timedelta(days=12)
     monkeypatch.setattr(monitoring, "check_ssl", lambda host, th, now=None, port=443: {
         "status": "expiring", "https_ok": True, "error": None, "issuer": "R11 (Let's Encrypt)",

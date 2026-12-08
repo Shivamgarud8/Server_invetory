@@ -1,5 +1,6 @@
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { FormModal } from "../components/form";
 import { Field, useUi } from "../components/ui";
@@ -7,7 +8,6 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { invalidateLookups, useLoad } from "../lib/hooks";
 import type { Environment, ServerRoleType, Tag } from "../lib/types";
-import { MonitoringSettings } from "./SettingsMonitoring";
 
 type Kind = "environments" | "tags" | "credential-types" | "server-roles";
 
@@ -15,7 +15,7 @@ export function SettingsPage() {
   const { can } = useAuth();
   return (
     <>
-      <PageHead title="Settings" sub="Lookup lists, SSL thresholds and monitoring integrations" />
+      <PageHead title="Settings" sub="Lookup lists: environments, tags and server roles" />
       <div className="grid grid-3">
         <LookupCard<Environment> kind="environments" title="Environments" blank={{ name: "", color: "#64748b", sort_order: 100, is_production: false }}
           render={(e) => <><span className="badge env" style={{ background: e.color }}>{e.name}</span>{e.is_production && <span className="badge danger">production</span>}<span className="small muted">order {e.sort_order}</span></>} />
@@ -24,7 +24,11 @@ export function SettingsPage() {
         <LookupCard<ServerRoleType> kind="server-roles" title="Server roles" blank={{ code: "", name: "", sort_order: 200, is_system: false }}
           render={(r) => <><b>{r.name}</b><span className="small muted mono">{r.code}</span>{r.is_system && <span className="badge gray">built-in</span>}</>} />
       </div>
-      {can("monitoring.manage") && <MonitoringSettings />}
+      {can("monitoring.manage") && (
+        <div className="card card-pad" style={{ marginTop: 16 }}>
+          SSL thresholds and the Prometheus, Grafana and Uptime Kuma connections are under <Link to="/monitoring?tab=settings">Monitoring → Settings</Link>.
+        </div>
+      )}
     </>
   );
 }

@@ -79,13 +79,14 @@ SERVER_F = ["name", "hostname", "server_type", "provider", "location", "os_name"
             "kernel_version", "architecture", "docker_version", "compose_version", "status", "owner", "purpose",
             "notes", "ssh_user", "ssh_port", "ssh_auth_method", "ssh_key_ref", "mount_points", "exposed_ports",
             "firewall_notes", "backup_policy", "recovery_instructions", "prometheus_instance", "cadvisor_instance",
-            "grafana_url"]
+            "grafana_url", "role_details"]
 DOMAIN_F = ["name", "record_type", "target", "dns_provider", "ssl_provider", "ssl_expires_at", "purpose", "notes",
-            "monitor_enabled", "check_interval_min"]
+            "monitor_enabled", "check_interval_min", "scheme", "monitor_name"]
 SERVICE_F = ["component", "current_version", "previous_version", "image", "service_type", "port", "protocol",
              "health_url", "container_name", "notes"]
 CRED_F = ["name", "category", "host", "port", "username", "url", "service", "description", "owner", "status",
-          "expires_at", "rotation_policy", "rotation_interval_days", "next_rotation_at", "notes"]
+          "expires_at", "rotation_policy", "rotation_interval_days", "next_rotation_at", "notes", "kind", "email",
+          "auth_method"]
 
 
 def ser_client(c: Client) -> dict:
@@ -99,8 +100,9 @@ def ser_server(s: Server) -> dict:
     d["environment"] = s.environment.name
     d["roles"] = list(s.roles)
     d["clients"] = sorted(c.name for c in s.clients)
+    d["client_usage"] = {link.client.name: link.usage for link in s.client_links if link.usage}
     d["spec"] = {k: _num(getattr(s.spec, k)) if s.spec else None
-                 for k in ("cpu_cores", "ram_gb", "disk_gb", "disk_usage_pct")}
+                 for k in ("cpu_cores", "ram_gb", "disk_gb", "disk_usage_pct", "extra_storage_gb")}
     if d["spec"]["cpu_cores"] is not None:
         d["spec"]["cpu_cores"] = int(d["spec"]["cpu_cores"])
     d["networks"] = sorted(({"ip_type": n.ip_type, "ip_address": str(n.ip_address), "label": n.label,
@@ -375,6 +377,10 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
         names = item["clients"] if "clients" in item else ([item["client"]] if item.get("client") else [])
         keep = {link.client_id: link for link in s.client_links}
         s.client_links = [keep.get(clients[n].id) or ClientServer(client_id=clients[n].id) for n in names if n in clients]
+        if "client_usage" in item:  # bundles older than 3.0.1 have none: keep what is set
+            name_of = {clients[n].id: n for n in names if n in clients}
+            for link in s.client_links:
+                link.usage = item["client_usage"].get(name_of.get(link.client_id))
         if s.spec is None:
             s.spec = ServerSpec()
         for k, v in (item.get("spec") or {}).items():
@@ -498,6 +504,10 @@ def apply(db: Session, data: dict, *, mode: str, restore_secrets: bool, overwrit
             db.add(types[item["type"]])
             db.flush()
         c.credential_type_id = types[item["type"]].id
+        if "kind" not in item:  # bundles older than 3.0.1: SSH-style types become SSH logins, as migration 0006 does
+            t = types[item["type"]]
+            ssh = t.default_port == 22 or t.name.lower() in ("ssh", "root", "server user")
+            c.kind, c.auth_method = ("ssh", "password") if ssh else ("access", None)
         c.environment_id = env(item["environment"]).id
         c.client_id = clients[item["client"]].id if item.get("client") in clients else None
         c.server_id = servers[item["server"]].id if item.get("server") in servers else None

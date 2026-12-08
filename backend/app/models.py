@@ -349,8 +349,13 @@ class ServerNetwork(Base):
 
 class Domain(Base):
     __tablename__ = "domains"
+    __table_args__ = (CheckConstraint("scheme IN ('http', 'https')", name="ck_domains_scheme"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    # Protocol of the uptime check; the SSL certificate is only read for https
+    scheme: Mapped[str] = mapped_column(String(5), default="https", server_default="https")
+    # Shown in Monitoring; "Domain N" when no name was given
+    monitor_name: Mapped[str | None] = mapped_column(String(128))
     client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"), index=True)
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environments.id", ondelete="SET NULL"))
     server_id: Mapped[int | None] = mapped_column(ForeignKey("servers.id", ondelete="SET NULL"), index=True)

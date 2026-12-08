@@ -230,7 +230,7 @@ def test_0003_upgrade_downgrade_upgrade_keeps_data(mig):
 
     alembic("upgrade", "head")
     with eng.begin() as c:
-        assert rows(c, "SELECT version_num FROM alembic_version") == [("0005",)]
+        assert rows(c, "SELECT version_num FROM alembic_version") == [("0006",)]
         assert {(comp, srv, cli) for _, comp, srv, _, cli, _ in instances(c)} == {
             ("api", "srv-app", "Metro"), ("web", "srv-app", "Metro"), ("api", "srv-combo", "Snitch"),
             ("api", None, None), ("api", "srv-mon", None), ("db", "srv-app", None)}

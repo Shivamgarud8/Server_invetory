@@ -1,4 +1,4 @@
-/** Settings → SSL thresholds and monitoring integrations (Prometheus, Grafana, Uptime Kuma). Tokens are write-only. */
+/** Monitoring → Settings: SSL thresholds and monitoring integrations (Prometheus, Grafana, Uptime Kuma). Tokens are write-only. */
 import { useEffect, useState } from "react";
 import { resetIntegrationLinks } from "../components/monitoring";
 import { Field, StatusIcon, useUi } from "../components/ui";
@@ -17,7 +17,6 @@ export function MonitoringSettings() {
   const { data } = useLoad(() => api.get<Record<Kind, Integration>>("/integrations"));
   return (
     <>
-      <h2 style={{ margin: "24px 0 12px" }}>Monitoring</h2>
       <div className="grid grid-2">
         <SslCard />
         {data && <IntegrationCard kind="prometheus" title="Prometheus" initial={data.prometheus}

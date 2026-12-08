@@ -60,7 +60,8 @@ def test_client_template_architecture(admin):
                          {"from_index": 2, "to_index": 3}, {"from_index": 2, "to_index": 4}],
     }
     r = admin.post(f"/api/clients/{cid}/apply-template", json=body)
-    assert r.json() == {"servers": 3, "services": 5}, r.text
+    res = r.json()  # 3.0.1 also reports linked saved servers, databases and domains
+    assert (res["servers"], res["services"], res["linked"], res["domains"]) == (3, 5, 0, 0), r.text
     assert admin.post(f"/api/clients/{cid}/apply-template", json=body).status_code == 409  # names exist
 
     srv = ids(admin, "/api/servers")

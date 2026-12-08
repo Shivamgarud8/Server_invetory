@@ -248,13 +248,16 @@ export interface Domain {
 
 // ---------------------------------------------------------------- monitoring (Phase 4)
 
-export type SslStatus = "valid" | "expiring" | "expired" | "invalid" | "unknown";
+/** not_used: an http domain, which has no certificate. */
+export type SslStatus = "valid" | "expiring" | "expired" | "invalid" | "unknown" | "not_used";
 export type MetricRange = "1h" | "6h" | "24h" | "7d" | "30d";
 type Brief = { id: number; name: string; color?: string } | null;
 
 export interface MonitoredDomain {
   id: number;
   name: string;
+  scheme: "http" | "https";
+  monitor_name: string | null;
   client: Brief;
   server: Brief;
   environment: Brief;
@@ -287,6 +290,8 @@ export interface MonitoredDomain {
   https_ok: boolean | null;
 }
 
+export interface MonitorOne { thresholds: number[]; check_hours: number; domain: MonitoredDomain }
+
 export interface SslCheckRow {
   checked_at: string; status: SslStatus; issuer: string | null; subject: string | null; valid_from: string | null;
   valid_to: string | null; days_left: number | null; trusted: boolean | null; error: string | null; triggered_by: string;
@@ -299,7 +304,8 @@ export interface UptimeHistory {
 }
 
 export interface DowntimeEvent {
-  id: number; domain: Brief; client: Brief; started_at: string; ended_at: string | null; cause: string | null; duration_s: number;
+  id: number; domain: { id: number; name: string; monitor_name: string | null } | null; client: Brief;
+  started_at: string; ended_at: string | null; cause: string | null; duration_s: number;
 }
 
 export type LiveState = "live" | "no_data" | "no_instance" | "not_configured" | "error";

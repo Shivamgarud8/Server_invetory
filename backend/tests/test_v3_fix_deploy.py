@@ -343,7 +343,7 @@ def _row(admin, domain_id):
 def test_mon1_failed_tls_check_is_not_shown_as_valid(admin, domain, monkeypatch):
     results = [VALID_CERT, {"status": "unknown", "https_ok": False, "error": "Port 443 is closed"}]
     monkeypatch.setattr(monitoring, "check_ssl", lambda host, th, now=None, port=443: results.pop(0))
-    monkeypatch.setattr(monitoring, "check_uptime", lambda host: UP)
+    monkeypatch.setattr(monitoring, "check_uptime", lambda host, scheme="https": UP)
     admin.post(f"/api/monitoring/domains/{domain['id']}/recheck")
     assert _row(admin, domain["id"])["ssl_status"] == "valid"
     admin.post(f"/api/monitoring/domains/{domain['id']}/recheck")
@@ -355,7 +355,7 @@ def test_mon1_failed_tls_check_is_not_shown_as_valid(admin, domain, monkeypatch)
 def test_mon2_disabled_domains_are_not_checked_and_close_their_downtime(admin, domain, monkeypatch):
     calls = []
     monkeypatch.setattr(monitoring, "check_ssl", lambda host, th, now=None, port=443: VALID_CERT)
-    monkeypatch.setattr(monitoring, "check_uptime", lambda host: calls.append(host) or DOWN)
+    monkeypatch.setattr(monitoring, "check_uptime", lambda host, scheme="https": calls.append(host) or DOWN)
     body = {"name": domain["name"], "environment_id": domain["environment"]["id"], "monitor_enabled": False}
 
     # "Check everything now" skips a domain whose monitoring is off
@@ -400,7 +400,7 @@ def test_mon3_invalid_host_name_does_not_stop_the_checks(admin, world, monkeypat
 def test_perm1_check_now_needs_monitoring_check_for_domains(admin, world, domain, monkeypatch):
     calls = []
     monkeypatch.setattr(monitoring, "check_ssl", lambda host, th, now=None, port=443: VALID_CERT)
-    monkeypatch.setattr(monitoring, "check_uptime", lambda host: calls.append(host) or UP)
+    monkeypatch.setattr(monitoring, "check_uptime", lambda host, scheme="https": calls.append(host) or UP)
     viewer = login_as(admin, "perm1viewer", "Viewer")
     assert viewer.post("/api/monitoring/check", json={"server_ids": [], "domain_ids": [domain["id"]]}).status_code == 403
     r = viewer.post("/api/monitoring/check", json={"server_ids": []})

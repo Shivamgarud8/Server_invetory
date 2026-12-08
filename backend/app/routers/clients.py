@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .. import monitoring
 from ..audit import audit, diff
 from ..db import get_db
 from ..deps import Principal, require
@@ -170,17 +171,24 @@ def _apply_domain(db: Session, p: Principal, d: Domain, body: DomainIn) -> None:
         if not srv or not p.can_env(srv.environment_id):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown server")
     renamed = d.name != body.name
+    rescheme = (d.scheme or monitoring.SCHEME_HTTPS) != body.scheme
     interval_changed = d.check_interval_min != body.check_interval_min
     for k, v in body.model_dump().items():
+        if k == "monitor_name":
+            continue
         if k == "ssl_expires_at" and not renamed and d.ssl_checked_at and d.ssl_issuer:
             continue  # a checked certificate's date is authoritative; the hand-typed one only fills the gap
         setattr(d, k, v)
-    if renamed:  # another host: forget the old host's results, check it on the next scheduler tick
+    if body.monitor_name:
+        d.monitor_name = body.monitor_name
+    elif not monitoring.is_auto_monitor_name(d.monitor_name):  # no name given: the next "Domain N"
+        d.monitor_name = monitoring.next_monitor_name(db)
+    if renamed or rescheme:  # another host or protocol: forget the old results, check it on the next scheduler tick
         for f in ("ssl_issuer", "ssl_subject", "ssl_valid_from", "ssl_error", "ssl_checked_at", "https_ok",
                   "dns_ok", "resolved_ip", "http_status", "latency_ms"):
             setattr(d, f, None)
         d.ssl_status = "unknown"
-    if renamed or interval_changed:
+    if renamed or rescheme or interval_changed:
         d.next_check_at = None  # due now: the scheduler picks it up on its next tick (new domains too)
     if srv is not None:
         if d.client_id is None and len(srv.client_links) == 1:  # a dedicated server tells us the client
@@ -417,12 +425,15 @@ def apply_template(client_id: int, body: TemplateApplyIn, request: Request, db: 
     skipped_domains: list[str] = []
     for t in body.domains:
         srv = server_at(t.server_index)
-        name = t.name.strip().lower()
+        typed = t.name.strip().lower()  # "http://name" picks the http check; anything else is https
+        din = DomainIn(name=typed, client_id=c.id, server_id=srv.id,
+                       scheme=monitoring.SCHEME_HTTP if typed.startswith("http://") else monitoring.SCHEME_HTTPS)
+        name = din.name
         if db.scalar(select(Domain.id).where(Domain.name == name)):
             skipped_domains.append(name)
             continue
         d = Domain()
-        _apply_domain(db, p, d, DomainIn(name=name, client_id=c.id, server_id=srv.id))
+        _apply_domain(db, p, d, din)
         db.add(d)
         db.flush()
         n_dom += 1

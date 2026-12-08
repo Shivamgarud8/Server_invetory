@@ -1,5 +1,6 @@
 import { Globe, Pencil, Plus, Radar, Route as RouteIcon, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { DraftsButton, FormModal, useDraftParam, type Draft } from "../components/form";
 import { PageHead } from "../components/Layout";
 import { SslBadge } from "../components/monitoring";
@@ -59,14 +60,16 @@ export function DomainsTable({ clientId }: { clientId?: number }) {
           <thead><tr><th>Domain</th>{!clientId && <th>Client</th>}<th>Record</th><th>Entry server (Nginx)</th><th>Routes to</th><th>Env</th><th>DNS / SSL</th><th>SSL</th><th>Status</th><th /></tr></thead>
           <tbody>{data?.map((d) => (
             <tr key={d.id}>
-              <td><b><Globe /> {d.name}</b>{d.purpose && <div className="small muted">{d.purpose}</div>}</td>
+              <td><b className="nowrap"><Globe /> {d.scheme === "http" && <span className="muted mono">http://</span>}{d.name}</b>
+                {d.monitor_name && <div className="small muted">{can("monitoring.view") ? <Link to={`/monitoring/domains/${d.id}`}>{d.monitor_name}</Link> : d.monitor_name}</div>}
+                {d.purpose && <div className="small muted">{d.purpose}</div>}</td>
               {!clientId && <td><ClientChip client={d.client} /></td>}
               <td className="mono small">{d.record_type} → {d.target || "—"}</td>
               <td>{d.server?.name || "—"}</td>
               <td className="small">{d.routes.map((r) => <div key={r.id} className="mono">{r.path} → {r.upstream_instance_label || r.upstream_server?.name || "?"}{r.upstream_port ? ` :${r.upstream_port}` : ""}</div>)}{!d.routes.length && <span className="muted">—</span>}</td>
               <td>{d.environment ? <EnvBadge env={d.environment} /> : "—"}</td>
               <td className="small">{d.dns_provider || "—"} / {d.ssl_provider || "—"}{d.ssl_expires_at && <div className="muted">SSL until {fmtDate(d.ssl_expires_at)}</div>}</td>
-              <td><SslBadge status={d.ssl_status} title={d.ssl_issuer} />{!d.monitor_enabled && <div className="small muted">not monitored</div>}</td>
+              <td><SslBadge status={d.scheme === "http" ? "not_used" : d.ssl_status} title={d.ssl_issuer} />{!d.monitor_enabled && <div className="small muted">not monitored</div>}</td>
               <td><HealthBadge status={d.health_status} detail={d.health_detail} at={d.health_checked_at} /></td>
               <td className="right nowrap">
                 {can("clients.update") && <button className="icon-btn" title="Nginx routes" aria-label="Nginx routes" onClick={() => setRouting(d)}><RouteIcon /></button>}

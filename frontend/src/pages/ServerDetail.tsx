@@ -218,7 +218,7 @@ function ServerMetricsPanel({ server }: { server: Server }) {
   const last = (k: keyof ServerMetricHistory["series"]) => [...ser(k)].reverse().find(([, v]) => v != null)?.[1] ?? null;
   const why: Record<string, string> = {
     no_instance: "Set the Prometheus instance label (and cAdvisor, if used) on this server to show live metrics.",
-    not_configured: "Prometheus is not configured. An admin can add it under Settings → Integrations.",
+    not_configured: "Prometheus is not configured. An admin can add it under Monitoring → Settings.",
     no_data: "Prometheus answered but has no data for this instance label. Check that the label matches the target exactly.",
     error: `Prometheus could not be queried${data?.error ? `: ${data.error}` : ""}.`,
   };

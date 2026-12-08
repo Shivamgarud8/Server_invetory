@@ -42,6 +42,15 @@ def upgrade() -> None:
     """)
     op.create_index("ix_credentials_kind", "credentials", ["kind"])
 
+    # --- Domains: protocol for the uptime check (SSL only for https) and a monitor name ("Domain 1", "Domain 2"…)
+    op.add_column("domains", sa.Column("scheme", sa.String(5), nullable=False, server_default="https"))
+    op.create_check_constraint("ck_domains_scheme", "domains", "scheme IN ('http', 'https')")
+    op.add_column("domains", sa.Column("monitor_name", sa.String(128)))
+    op.execute("""
+        UPDATE domains d SET monitor_name = 'Domain ' || x.n
+        FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM domains) x WHERE x.id = d.id
+    """)
+
     # One-time tokens for the local SSH helper (tagid-ssh://): stored hashed, valid 60 s, used once
     op.create_table(
         "ssh_connect_tokens",
@@ -56,6 +65,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("domains", "monitor_name")
+    op.drop_constraint("ck_domains_scheme", "domains", type_="check")
+    op.drop_column("domains", "scheme")
     op.drop_table("ssh_connect_tokens")
     op.drop_index("ix_credentials_kind", table_name="credentials")
     op.drop_constraint("ck_credentials_kind", "credentials", type_="check")
