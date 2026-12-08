@@ -210,7 +210,7 @@ class SessionOut(BaseModel):
 
 # ---------------------------------------------------------------- clients
 
-ARCH_TYPES = r"^(single|multi_server|three_tier|shared_db|shared_nginx|shared_app|custom)$"
+ARCH_TYPES = r"^(single|two_tier|multi_server|three_tier|shared_db|shared_nginx|shared_app|custom)$"
 
 
 class ClientIn(BaseModel):
@@ -834,6 +834,10 @@ class DatabaseOut(ORM):
 class ClientServerIn(BaseModel):
     server_id: int
     notes: str | None = Field(default=None, max_length=255)
+
+
+class ClientServerUsageIn(BaseModel):
+    usage: str | None = Field(default=None, pattern=r"^(dedicated|shared)$")
 
 
 # ---------------------------------------------------------------- audit

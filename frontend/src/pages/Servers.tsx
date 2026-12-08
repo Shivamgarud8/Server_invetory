@@ -122,7 +122,7 @@ export function Servers({ clientId, embedded }: { clientId?: number; embedded?: 
 
 const FACTS_CMD = `echo "hostname=$(hostname -f)"; echo "cpu=$(nproc)"; echo "ram_gb=$(awk '/MemTotal/{printf "%.0f",$2/1048576}' /proc/meminfo)"; echo "disk_gb=$(df -BG --output=size / | tail -1 | tr -dc 0-9)"; echo "ips=$(hostname -I)"`;
 
-interface SF {
+export interface SF {
   name: string; hostname: string; environment_id: string; client_ids: number[]; roles: string[]; server_type: string; provider: string; location: string;
   ssh_user: string; ssh_port: string; ssh_auth_method: string; ssh_key_ref: string; mount_points: string; exposed_ports: string;
   firewall_notes: string; backup_policy: string; recovery_instructions: string;
@@ -138,7 +138,13 @@ interface SF {
 const TEXT_FIELDS = ["name", "hostname", "server_type", "provider", "location", "status", "purpose", "notes", "ssh_user", "ssh_auth_method",
   "ssh_key_ref", "prometheus_instance", "cadvisor_instance", "grafana_url"] as const;
 
-export function ServerForm({ initial, draft, defaultClientId, onClose, onSaved }: { initial: Server | null; draft?: Draft<SF>; defaultClientId?: number; onClose: () => void; onSaved: (s: Server) => void }) {
+export function ServerForm({ initial, draft, prefill, noDraft, defaultClientId, onClose, onSaved }: {
+  initial: Server | null; draft?: Draft<SF>; defaultClientId?: number; onClose: () => void; onSaved: (s: Server) => void;
+  /** Values to start a new server with (e.g. the IP typed in the template wizard). */
+  prefill?: Partial<SF>;
+  /** Hide Save as Draft (when opened from inside another form). */
+  noDraft?: boolean;
+}) {
   const { data: clients } = useLoad(() => api.get<Client[]>("/clients").catch(() => [] as Client[]));
   const [jsonOpen, setJsonOpen] = useState(false);
   const [jsonText, setJsonText] = useState("");
@@ -164,7 +170,7 @@ export function ServerForm({ initial, draft, defaultClientId, onClose, onSaved }
     role_details: initial?.role_details || {},
     networks: initial?.networks.map((n) => ({ ip_type: n.ip_type, ip_address: n.ip_address.replace(/\/(32|128)$/, ""), label: n.label || "", is_primary: n.is_primary })) || [],
     tag_ids: initial?.tags.map((t) => t.id) || [],
-  }, ...(draft?.data || {}) }));
+  }, ...(prefill || {}), ...(draft?.data || {}) }));
   const set = (k: keyof SF, v: SF[keyof SF]) => setF((p) => ({ ...p, [k]: v }));
 
   useEffect(() => {
@@ -210,7 +216,7 @@ export function ServerForm({ initial, draft, defaultClientId, onClose, onSaved }
 
   return (
     <FormModal wide title={initial ? `Edit ${initial.name}` : "Add server"} onClose={onClose} formId="srv-form" saving={busy} value={f}
-      draft={{ kind: "server", title: f.name || initial?.name || "", editId: initial?.id ?? null, draftId: draft?.id }}
+      draft={noDraft ? undefined : { kind: "server", title: f.name || initial?.name || "", editId: initial?.id ?? null, draftId: draft?.id }}
       footer={<>
         <button type="button" className="btn" onClick={() => setFacts(true)}><ClipboardPaste /> Paste server facts</button>
         <button type="button" className="btn" onClick={() => setJsonOpen(true)}><FileJson /> Import JSON</button>

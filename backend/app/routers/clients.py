@@ -24,10 +24,11 @@ from ..models import (
     Database,
     Domain,
     Server,
+    ServerNetwork,
     ServerSpec,
     ServiceDependency,
 )
-from ..schemas import SERVICE_TYPES, ClientIn, ClientOut, DomainIn, DomainOut
+from ..schemas import ARCH_TYPES, SERVICE_TYPES, ClientIn, ClientOut, DomainIn, DomainOut
 from .common import get_env, like, scope
 from ..architecture import build_graph
 from .infrastructure import _db_scope, _domain_scope, _domain_visible
@@ -246,20 +247,25 @@ def delete_domain(domain_id: int, request: Request, db: Session = Depends(get_db
 
 
 class TemplateServer(BaseModel):
-    name: str = Field(min_length=1, max_length=128)
-    roles: list[str] = Field(min_length=1)
-    environment_id: int
+    """One server row of the wizard: a saved server (server_id) that is linked, or a new one that is created."""
+
+    server_id: int | None = None
+    name: str | None = Field(default=None, max_length=128)
+    roles: list[str] = []
+    environment_id: int | None = None
     private_ip: str | None = None
     public_ip: str | None = None
     vpn_ip: str | None = None
     ssh_user: str | None = None
+    # Nginx usage for this client: dedicated | shared; None = automatic
+    usage: str | None = Field(default=None, pattern=r"^(dedicated|shared)$")
 
     @field_validator("private_ip", "public_ip", "vpn_ip")
     @classmethod
     def _ip(cls, v):
         if v and v.strip():
             ipaddress.ip_interface(v.strip())
-            return v.strip()
+            return v.strip().split("/")[0]
         return None
 
 
@@ -269,6 +275,7 @@ class TemplateService(BaseModel):
     component: str = Field(min_length=1, max_length=128)
     service_type: str = Field(pattern=SERVICE_TYPES)
     port: int | None = Field(default=None, ge=1, le=65535)
+    container_name: str | None = Field(default=None, max_length=128)
 
 
 class TemplateDependency(BaseModel):
@@ -276,65 +283,157 @@ class TemplateDependency(BaseModel):
     to_index: int = Field(ge=0)
 
 
+class TemplateDatabase(BaseModel):
+    server_index: int = Field(ge=0)
+    name: str = Field(min_length=1, max_length=128)
+    engine: str = Field(default="postgresql", max_length=32)
+    port: int | None = Field(default=None, ge=1, le=65535)
+
+
+class TemplateDomain(BaseModel):
+    server_index: int = Field(ge=0)
+    name: str = Field(min_length=1, max_length=255)
+
+
 class TemplateApplyIn(BaseModel):
-    template: str = Field(pattern=r"^(single|multi_server|three_tier|shared_db|shared_nginx|shared_app|custom)$")
+    template: str = Field(pattern=ARCH_TYPES)
     servers: list[TemplateServer] = Field(min_length=1)
     services: list[TemplateService] = []
     dependencies: list[TemplateDependency] = []
+    databases: list[TemplateDatabase] = []
+    domains: list[TemplateDomain] = []
+
+
+def _ip_owner(db: Session, ip: str) -> Server | None:
+    return db.scalar(select(Server).join(ServerNetwork).where(func.host(ServerNetwork.ip_address) == ip).limit(1))
+
+
+def _template_server(db: Session, p: Principal, c: Client, t: TemplateServer, seen: set[int]) -> tuple[Server, bool]:
+    """The saved server to link, or a new one. Never creates a second record for a name or IP that exists."""
+    if t.server_id is not None:
+        s = db.get(Server, t.server_id)
+        if not s or not p.can_env(s.environment_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Server not found")
+        if s.id in seen:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{s.name} is listed twice — keep it in one tier")
+        seen.add(s.id)
+        link = db.get(ClientServer, (c.id, s.id))
+        if link is None:
+            link = ClientServer(client_id=c.id, server_id=s.id)
+            db.add(link)
+        if t.usage is not None or "usage" in t.model_fields_set:
+            link.usage = t.usage
+        return s, False
+    name = (t.name or "").strip()
+    if not name or not t.roles or t.environment_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "A new server needs a name, an environment and at least one role")
+    get_env(db, t.environment_id)
+    p.require_env(t.environment_id)
+    same = db.scalar(select(Server).where(func.lower(Server.name) == name.lower()))
+    if same:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"A server named '{same.name}' already exists — pick it from the list instead")
+    for ip in (t.private_ip, t.public_ip, t.vpn_ip):
+        owner = ip and _ip_owner(db, ip)
+        if owner:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"{ip} already belongs to server '{owner.name}' — pick it from the list instead")
+    role_types = get_role_types(db, t.roles)
+    s = Server(name=name, environment_id=t.environment_id, role_types=role_types,
+               server_type=" + ".join(r.name for r in role_types)[:64], ssh_user=t.ssh_user, ssh_port=22,
+               created_by_id=p.user.id, updated_by_id=p.user.id, spec=ServerSpec(),
+               client_links=[ClientServer(client_id=c.id, usage=t.usage)])
+    s.networks = build_networks([{"ip_type": kind, "ip_address": ip, "label": None, "is_primary": False}
+                                 for kind, ip in (("private", t.private_ip), ("public", t.public_ip), ("vpn", t.vpn_ip)) if ip])
+    db.add(s)
+    db.flush()
+    return s, True
 
 
 @router.post("/clients/{client_id}/apply-template")
 def apply_template(client_id: int, body: TemplateApplyIn, request: Request, db: Session = Depends(get_db),
                    p: Principal = Depends(require("clients.update", "servers.create", "versions.create"))):
-    """Create the servers / services / connections the user confirmed in the template wizard."""
+    """Link the saved servers and create the new servers, services, databases, domains and connections the
+    user confirmed in the template wizard. Saved servers are linked, never copied."""
     c = _get_client(db, client_id)
-    created_servers: list[Server] = []
+    servers: list[Server] = []
+    created: list[str] = []
+    linked: list[str] = []
+    seen: set[int] = set()
+    names = [(t.name or "").strip().lower() for t in body.servers if t.server_id is None]
+    if len(names) != len(set(names)):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Two new servers have the same name")
     for t in body.servers:
-        get_env(db, t.environment_id)
-        p.require_env(t.environment_id)
-        if db.scalar(select(Server.id).where(Server.name == t.name.strip())):
-            raise HTTPException(status.HTTP_409_CONFLICT, f"Server '{t.name}' already exists — rename it in the wizard")
-        role_types = get_role_types(db, t.roles)
-        s = Server(name=t.name.strip(), environment_id=t.environment_id, role_types=role_types,
-                   server_type=" + ".join(r.name for r in role_types)[:64], ssh_user=t.ssh_user, ssh_port=22,
-                   created_by_id=p.user.id, updated_by_id=p.user.id, spec=ServerSpec(),
-                   client_links=[ClientServer(client_id=c.id)])
-        s.networks = build_networks([{"ip_type": kind, "ip_address": ip.strip(), "label": None, "is_primary": False}
-                                     for kind, ip in (("private", t.private_ip), ("public", t.public_ip),
-                                                      ("vpn", t.vpn_ip)) if ip and ip.strip()])
-        db.add(s)
-        created_servers.append(s)
-    db.flush()
+        s, new = _template_server(db, p, c, t, seen)
+        servers.append(s)
+        (created if new else linked).append(s.name)
+
+    def server_at(i: int) -> Server:
+        if i >= len(servers):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "A row refers to an unknown server")
+        return servers[i]
 
     apps = {a.name.lower(): a for a in db.scalars(select(Application))}
-    created_services: list[ApplicationVersion] = []
+    services: list[ApplicationVersion | None] = []
     for t in body.services:
-        if t.server_index >= len(created_servers):
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Service refers to an unknown server")
-        srv = created_servers[t.server_index]
-        app = apps.get(t.application.lower())
+        srv = server_at(t.server_index)
+        app = apps.get(t.application.strip().lower())
         if app is None:
-            app = Application(name=t.application, category=t.service_type)
+            app = Application(name=t.application.strip(), category=t.service_type)
             db.add(app)
             db.flush()
             apps[app.name.lower()] = app
-        svc = ApplicationVersion(application_id=app.id, component=t.component, server_id=srv.id,
+        existing = db.scalar(select(ApplicationVersion).where(
+            ApplicationVersion.application_id == app.id, ApplicationVersion.component == t.component.strip(),
+            ApplicationVersion.server_id == srv.id, ApplicationVersion.environment_id == srv.environment_id,
+            ApplicationVersion.client_id == c.id))
+        if existing:  # already recorded for this client: keep it, connect to it
+            services.append(existing)
+            continue
+        svc = ApplicationVersion(application_id=app.id, component=t.component.strip(), server_id=srv.id,
                                  environment_id=srv.environment_id, current_version="-", service_type=t.service_type,
-                                 port=t.port, updated_by_id=p.user.id, client_id=c.id)
+                                 port=t.port, container_name=(t.container_name or "").strip() or None,
+                                 updated_by_id=p.user.id, client_id=c.id)
         db.add(svc)
-        created_services.append(svc)
+        services.append(svc)
     db.flush()
     for dep in body.dependencies:
-        if max(dep.from_index, dep.to_index) >= len(created_services) or dep.from_index == dep.to_index:
+        if max(dep.from_index, dep.to_index) >= len(services) or dep.from_index == dep.to_index:
             continue
-        a, b = created_services[dep.from_index], created_services[dep.to_index]
-        db.add(ServiceDependency(from_service_id=a.id, to_service_id=b.id, port=b.port))
+        a, b = services[dep.from_index], services[dep.to_index]
+        if not db.scalar(select(ServiceDependency.id).where(ServiceDependency.from_service_id == a.id,
+                                                             ServiceDependency.to_service_id == b.id)):
+            db.add(ServiceDependency(from_service_id=a.id, to_service_id=b.id, port=b.port))
+
+    n_db = 0
+    for t in body.databases:
+        srv = server_at(t.server_index)
+        if db.scalar(select(Database.id).where(Database.server_id == srv.id, Database.name == t.name.strip(),
+                                               Database.client_id == c.id)):
+            continue
+        db.add(Database(name=t.name.strip(), engine=t.engine or "postgresql", server_id=srv.id, client_id=c.id,
+                        environment_id=srv.environment_id, port=t.port))
+        n_db += 1
+
+    n_dom = 0
+    skipped_domains: list[str] = []
+    for t in body.domains:
+        srv = server_at(t.server_index)
+        name = t.name.strip().lower()
+        if db.scalar(select(Domain.id).where(Domain.name == name)):
+            skipped_domains.append(name)
+            continue
+        d = Domain()
+        _apply_domain(db, p, d, DomainIn(name=name, client_id=c.id, server_id=srv.id))
+        db.add(d)
+        db.flush()
+        n_dom += 1
+
     c.architecture_type = body.template
     audit(db, request, "TEMPLATE_APPLIED", p.user, entity_type="client", entity_id=c.id, entity_label=c.name,
-          details={"template": body.template, "servers": [s.name for s in created_servers],
-                   "services": len(created_services)})
+          details={"template": body.template, "created": created, "linked": linked,
+                   "services": len(body.services), "databases": n_db, "domains": n_dom})
     db.commit()
-    return {"servers": len(created_servers), "services": len(created_services)}
+    return {"servers": len(created), "linked": len(linked), "services": len([s for s in services if s]),
+            "databases": n_db, "domains": n_dom, "skipped_domains": skipped_domains}
 
 
 # ---------------------------------------------------------------- architecture

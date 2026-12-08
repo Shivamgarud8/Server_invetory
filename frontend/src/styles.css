@@ -374,3 +374,17 @@ details.more[open] > summary svg { transform: rotate(90deg); }
 details.more > .form-grid { padding-bottom: 12px; }
 .role-section { border: 1px solid var(--border); border-left: 3px solid var(--text); border-radius: 8px; padding: 10px 12px; background: var(--panel-2); animation: fade-in 160ms var(--ease); }
 .role-section-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+/* template wizard */
+.wizard .tpl { text-align: left; transition: border-color 150ms var(--ease), transform 150ms var(--ease); }
+.wizard .tpl:hover { transform: translateY(-1px); }
+.wizard .tpl.on { outline: 2px solid var(--text); }
+.tier-title { font-weight: 700; font-size: 15px; border: 1px solid transparent; background: transparent; padding: 4px 6px; border-radius: 6px; max-width: 420px; }
+.tier-title:hover, .tier-title:focus { border-color: var(--border); background: var(--panel); }
+.wrow { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--panel-2); animation: fade-in 160ms var(--ease); }
+.wrow.saved { border-left: 3px solid var(--ok); }
+.wrow.new { border-left: 3px solid var(--muted); }
+.wrow .srv-pick { min-width: 280px; flex: 1; max-width: 420px; }
+.wrow-sub { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.tbl.compact td, .tbl.compact th { padding: 4px 6px; }
+.tbl.compact input, .tbl.compact select { padding: 4px 6px; }
+select.sm { padding: 3px 6px; font-size: 12.5px; }

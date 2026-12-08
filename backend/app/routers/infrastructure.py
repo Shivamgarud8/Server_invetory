@@ -22,6 +22,7 @@ from ..models import (
 )
 from ..schemas import (
     ClientServerIn,
+    ClientServerUsageIn,
     DatabaseIn,
     DatabaseOut,
     RouteIn,
@@ -154,6 +155,13 @@ def delete_server_role(role_id: int, request: Request, db: Session = Depends(get
 # ---------------------------------------------------------------- client ↔ server links
 
 
+def usage_shared(s: Server, client_id: int, link: ClientServer | None) -> bool:
+    """Shared or dedicated for this client: the hand-picked value, else counted (more than one client = shared)."""
+    if link is not None and link.usage:
+        return link.usage == "shared"
+    return s.shared or any(x.id != client_id for x in s.clients)
+
+
 @router.post("/clients/{client_id}/servers", status_code=201)
 def link_server(client_id: int, body: ClientServerIn, request: Request, db: Session = Depends(get_db),
                 p: Principal = Depends(require("clients.update"))):
@@ -166,6 +174,22 @@ def link_server(client_id: int, body: ClientServerIn, request: Request, db: Sess
           details={"server": s.name, "shared_with": [x.name for x in s.clients]})
     db.commit()
     return {"ok": True}
+
+
+@router.put("/clients/{client_id}/servers/{server_id}")
+def set_server_usage(client_id: int, server_id: int, body: ClientServerUsageIn, request: Request,
+                     db: Session = Depends(get_db), p: Principal = Depends(require("clients.update"))):
+    """Mark a linked server (usually Nginx) as dedicated or shared for this client; null = automatic."""
+    c = _client(db, client_id)
+    link = db.get(ClientServer, (c.id, server_id))
+    if not link:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not linked")
+    s = _server(db, p, server_id)
+    link.usage = body.usage
+    audit(db, request, "CLIENT_SERVER_USAGE_SET", p.user, entity_type="client", entity_id=c.id, entity_label=c.name,
+          details={"server": s.name, "usage": body.usage or "automatic"})
+    db.commit()
+    return {"ok": True, "usage": link.usage, "shared": usage_shared(s, c.id, link)}
 
 
 @router.delete("/clients/{client_id}/servers/{server_id}", status_code=204)
@@ -206,7 +230,8 @@ def client_infrastructure(client_id: int, db: Session = Depends(get_db),
     domains = list(db.scalars(_domain_scope(p, select(Domain)).where(Domain.client_id == c.id)
                               .order_by(Domain.name)).unique())
     routes = {d.id: [r for r in d.routes if _route_visible(p, r)] for d in domains}
-    linked = set(db.scalars(select(ClientServer.server_id).where(ClientServer.client_id == c.id)))
+    links = {x.server_id: x for x in db.scalars(select(ClientServer).where(ClientServer.client_id == c.id))}
+    linked = set(links)
 
     why: dict[int, set[str]] = {sid: {"linked"} for sid in linked}
     for i in instances:
@@ -235,7 +260,8 @@ def client_infrastructure(client_id: int, db: Session = Depends(get_db),
         "servers": sorted(({
             "id": s.id, "name": s.name, "roles": s.roles, "environment": s.environment.name,
             "env_color": s.environment.color, "primary_ip": s.primary_ip, "ips": _ips(s),
-            "health_status": s.health_status, "shared": s.shared or any(x.id != c.id for x in s.clients),
+            "health_status": s.health_status, "shared": usage_shared(s, c.id, links.get(s.id)),
+            "usage": links[s.id].usage if s.id in links else None,
             "clients": [x.name for x in s.clients], "linked": s.id in linked, "used_for": sorted(why[s.id]),
         } for s in servers), key=lambda x: x["name"].lower()),
         "instances": sorted(({

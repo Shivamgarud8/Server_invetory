@@ -75,3 +75,65 @@ def test_update_without_new_fields_keeps_them(admin, env_id):
 def test_role_details_validation(admin, env_id):
     r = admin.post("/api/servers", json=server_body(env_id, "c-bad", roles=["cache"], role_details={"redis": {"port": 70000}}))
     assert r.status_code == 422
+
+
+# ---------------------------------------------------------------- E. template wizard
+
+
+@pytest.fixture(scope="module")
+def two_clients(admin):
+    a = admin.post("/api/clients", json={"name": "Wiz A"}).json()["id"]
+    b = admin.post("/api/clients", json={"name": "Wiz B"}).json()["id"]
+    return a, b
+
+
+def test_wizard_links_saved_server_and_creates_new(admin, env_id, two_clients):
+    a, b = two_clients
+    nginx = admin.post("/api/servers", json=server_body(env_id, "wiz-nginx", roles=["proxy"], client_ids=[a],
+                                                         networks=[{"ip_type": "private", "ip_address": "10.9.0.1"}])).json()
+    body = {
+        "template": "two_tier",
+        "servers": [{"server_id": nginx["id"], "usage": "dedicated"},
+                    {"name": "wiz-db", "roles": ["database"], "environment_id": env_id, "private_ip": "10.9.0.2"}],
+        "services": [{"server_index": 0, "application": "Nginx", "component": "Nginx", "service_type": "proxy", "port": 443,
+                      "container_name": "nginx-b"}],
+        "databases": [{"server_index": 1, "name": "wiz_b_prod", "port": 5432}],
+        "domains": [{"server_index": 0, "name": "B.Wiz.Example.com"}],
+    }
+    r = admin.post(f"/api/clients/{b}/apply-template", json=body)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"servers": 1, "linked": 1, "services": 1, "databases": 1, "domains": 1, "skipped_domains": []}
+    names = [s["name"] for s in admin.get("/api/servers").json()]
+    assert names.count("wiz-nginx") == 1 and names.count("wiz-db") == 1
+    infra = admin.get(f"/api/clients/{b}/infrastructure").json()
+    ng = next(s for s in infra["servers"] if s["name"] == "wiz-nginx")
+    # Two clients use it, but the user marked it dedicated for B
+    assert ng["usage"] == "dedicated" and ng["shared"] is False
+    assert infra["domains"][0]["name"] == "b.wiz.example.com"
+    # Applying again does not duplicate the service, database or domain
+    r = admin.post(f"/api/clients/{b}/apply-template", json={**body, "servers": [{"server_id": nginx["id"]},
+                                                                                {"server_id": next(s["id"] for s in admin.get("/api/servers").json() if s["name"] == "wiz-db")}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["databases"] == 0 and r.json()["domains"] == 0 and r.json()["skipped_domains"] == ["b.wiz.example.com"]
+    assert len([i for i in infra["instances"] if i["component"] == "Nginx"]) == 1
+
+
+def test_wizard_refuses_duplicate_server_by_name_or_ip(admin, env_id, two_clients):
+    a, _ = two_clients
+    r = admin.post(f"/api/clients/{a}/apply-template", json={"template": "three_tier", "servers": [
+        {"name": "WIZ-NGINX", "roles": ["proxy"], "environment_id": env_id}]})
+    assert r.status_code == 409 and "pick it from the list" in r.json()["detail"]
+    r = admin.post(f"/api/clients/{a}/apply-template", json={"template": "three_tier", "servers": [
+        {"name": "fresh", "roles": ["proxy"], "environment_id": env_id, "private_ip": "10.9.0.2"}]})
+    assert r.status_code == 409 and "wiz-db" in r.json()["detail"]
+    assert "fresh" not in [s["name"] for s in admin.get("/api/servers").json()]
+
+
+def test_usage_override_endpoint(admin, two_clients):
+    a, _ = two_clients
+    sid = next(s["id"] for s in admin.get("/api/servers").json() if s["name"] == "wiz-nginx")
+    r = admin.put(f"/api/clients/{a}/servers/{sid}", json={"usage": "shared"})
+    assert r.status_code == 200 and r.json()["shared"] is True
+    r = admin.put(f"/api/clients/{a}/servers/{sid}", json={"usage": None})
+    assert r.json()["usage"] is None and r.json()["shared"] is True  # automatic: two clients
+    assert admin.put(f"/api/clients/{a}/servers/{sid}", json={"usage": "half"}).status_code == 422

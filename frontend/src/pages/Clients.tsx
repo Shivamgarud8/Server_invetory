@@ -1,10 +1,11 @@
 import {
   ArrowLeft, Boxes, CornerDownRight, Database as DatabaseIcon, Globe, Lock, Network, Package, Pencil, Plus,
-  Server as ServerIcon, Sparkles, Star, Unlink, X, type LucideIcon,
+  Server as ServerIcon, Sparkles, Star, Unlink, type LucideIcon,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArchitectureEditor, SERVICE_STYLE, serviceIcon } from "../components/Architecture";
+import { TemplateWizard } from "../components/TemplateWizard";
 import { DraftsButton, FormModal, useDraftParam, type Draft } from "../components/form";
 import { PageHead } from "../components/Layout";
 import { ExtLink, grafanaClientUrl, useIntegrationLinks } from "../components/monitoring";
@@ -18,7 +19,7 @@ import { DomainsTable } from "./Domains";
 import { IP_TYPE_LABEL, Servers, useRoleNames } from "./Servers";
 
 export const ARCH_LABEL: Record<string, string> = {
-  single: "Single server", multi_server: "Multi-server", three_tier: "Three-tier", shared_db: "Shared database",
+  single: "Single server", two_tier: "2-tier", multi_server: "Multi-server", three_tier: "3-tier", shared_db: "Shared database",
   shared_nginx: "Shared Nginx", shared_app: "Shared app server", custom: "Custom",
 };
 
@@ -194,7 +195,7 @@ export function ClientWorkspace() {
 }
 
 interface Infra {
-  servers: { id: number; name: string; roles: string[]; environment: string; env_color: string; primary_ip: string | null; ips: { type: string; ip: string; label: string | null; primary: boolean }[]; health_status: string; shared: boolean; clients: string[]; linked: boolean; used_for: string[] }[];
+  servers: { id: number; name: string; roles: string[]; environment: string; env_color: string; primary_ip: string | null; ips: { type: string; ip: string; label: string | null; primary: boolean }[]; health_status: string; shared: boolean; usage: "dedicated" | "shared" | null; clients: string[]; linked: boolean; used_for: string[] }[];
   instances: { id: number; application: string; component: string; service_type: string; container_name: string | null; port: number | null; version: string; environment: string; server: string | null; domain: string | null; databases: { id: number; name: string; server: string }[]; deployed_at: string }[];
   databases: { id: number; name: string; engine: string; port: number | null; server: string; server_id: number; owned: boolean; used_by: string[] }[];
   domains: { id: number; name: string; entry_server: string | null; ssl_expires_at: string | null; health_status: string; routes: { path: string; upstream: string | null; port: number | null }[] }[];
@@ -255,7 +256,16 @@ function Infrastructure({ c, onChange }: { c: Client; onChange: () => void }) {
                 <td className="small">{s.used_for.map((u) => <span key={u} className="badge gray" style={{ marginRight: 4 }}>{USED_FOR[u] || u}</span>)}</td>
                 <td className="mono small">{s.ips.map((ip) => <div key={ip.ip} title={IP_TYPE_LABEL[ip.type as keyof typeof IP_TYPE_LABEL]}>{ip.ip} <span className="muted">{ip.type}{ip.primary && <> <Star size={12} aria-label="primary" /></>}</span></div>)}{!s.ips.length && "—"}</td>
                 <td><span className="badge env" style={{ background: s.env_color }}>{s.environment}</span></td>
-                <td><SharedBadge shared={s.shared} count={s.clients.length} />{s.shared && <div className="small muted" title={s.clients.join(", ")}>{s.clients.filter((x) => x !== c.name).slice(0, 3).join(", ")}{s.clients.length > 4 ? "…" : ""}</div>}</td>
+                <td>
+                  <SharedBadge shared={s.shared} count={s.clients.length} />{s.usage && <span className="small muted"> (set by hand)</span>}
+                  {s.shared && <div className="small muted" title={s.clients.join(", ")}>{s.clients.filter((x) => x !== c.name).slice(0, 3).join(", ")}{s.clients.length > 4 ? "…" : ""}</div>}
+                  {can("clients.update") && s.linked && s.roles.includes("proxy") && (
+                    <select className="sm" value={s.usage || ""} aria-label="Nginx usage" style={{ marginTop: 4, width: 130 }}
+                      onChange={(e) => api.put(`/clients/${c.id}/servers/${s.id}`, { usage: e.target.value || null }).then(() => { toast("Saved"); refresh(); }).catch((er) => toast(er.message, true))}>
+                      <option value="">Automatic</option><option value="dedicated">Dedicated</option><option value="shared">Shared</option>
+                    </select>
+                  )}
+                </td>
                 <td><HealthBadge status={s.health_status} /></td>
                 <td className="right">{can("clients.update") && s.linked && <button className="icon-btn" title="Unlink from client" aria-label="Unlink from client" onClick={() => unlink(s.id, s.name)}><Unlink /></button>}</td>
               </tr>
@@ -393,153 +403,6 @@ function ClientServices({ clientId }: { clientId: number }) {
       {data && !data.length && <Empty>No services yet. Add them under Applications & Services, or use the template wizard.</Empty>}
       <div className="filters" style={{ borderTop: "1px solid var(--border)", borderBottom: 0 }}>
         <span className="small muted">Manage services, versions and connections in <Link to="/versions">Applications & Services</Link>.</span>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- template wizard
-
-interface WServer { name: string; roles: string[]; private_ip: string; public_ip: string; vpn_ip: string; ssh_user: string }
-interface WService { on: boolean; server_index: number; application: string; component: string; service_type: string; port: string }
-
-function preset(t: string, code: string): { servers: WServer[]; services: WService[] } {
-  const srv = (suffix: string, roles: string[]): WServer => ({ name: `${code}-${suffix}`, roles, private_ip: "", public_ip: "", vpn_ip: "", ssh_user: "ubuntu" });
-  const svc = (i: number, application: string, component: string, service_type: string, port: number | ""): WService =>
-    ({ on: true, server_index: i, application, component, service_type, port: String(port) });
-  if (t === "single") return {
-    servers: [srv("srv-01", ["proxy", "frontend", "application", "worker", "database", "cache"])],
-    services: [svc(0, "Nginx", "Nginx", "proxy", 443), svc(0, `${code} UI`, "UI", "ui", 3000), svc(0, `${code} API`, "API", "api", 8080),
-      svc(0, "PostgreSQL", "PostgreSQL", "database", 5432), svc(0, "Redis", "Redis", "cache", 6379)],
-  };
-  if (t === "three_tier") return {
-    servers: [srv("web-01", ["proxy", "frontend"]), srv("app-01", ["application", "worker"]), srv("db-01", ["database"])],
-    services: [svc(0, "Nginx", "Nginx", "proxy", 443), svc(1, `${code} UI`, "UI", "ui", 3000), svc(1, `${code} API`, "API", "api", 8080),
-      svc(1, "Redis", "Redis", "cache", 6379), svc(1, "RabbitMQ", "RabbitMQ", "queue", 5672), svc(1, "MinIO", "MinIO", "storage", 9000),
-      svc(1, "Portainer", "Portainer", "monitoring", 9443), svc(2, "PostgreSQL", "PostgreSQL", "database", 5432)],
-  };
-  if (t === "shared_db") return {
-    servers: [srv("web-01", ["proxy"]), srv("app-01", ["application"]), srv("app-02", ["application"]), srv("db-shared", ["database", "shared"])],
-    services: [svc(0, "Nginx", "Nginx", "proxy", 443), svc(1, `${code} API`, "API (node 1)", "api", 8080), svc(2, `${code} API`, "API (node 2)", "api", 8080),
-      svc(3, "PostgreSQL", "PostgreSQL (shared)", "database", 5432)],
-  };
-  if (t === "multi_server") return {
-    servers: [srv("web-01", ["proxy", "frontend"]), srv("app-01", ["application", "worker"]), srv("db-01", ["database"]), srv("cache-01", ["cache"])],
-    services: [svc(0, "Nginx", "Nginx", "proxy", 443), svc(0, `${code} UI`, "UI", "ui", 3000), svc(1, `${code} API`, "API", "api", 8080),
-      svc(1, `${code} Worker`, "Worker", "worker", ""), svc(2, "PostgreSQL", "PostgreSQL", "database", 5432), svc(3, "Redis", "Redis", "cache", 6379)],
-  };
-  return { servers: [srv("srv-01", [])], services: [] };
-}
-
-/** proxy → ui/api; ui → api; api/worker → database/cache/queue/storage (same environment group) */
-function autoDeps(services: WService[]) {
-  const deps: { from_index: number; to_index: number }[] = [];
-  services.forEach((a, i) => services.forEach((b, j) => {
-    if (i === j) return;
-    const link = (a.service_type === "proxy" && ["ui", "api"].includes(b.service_type)) ||
-      (a.service_type === "ui" && b.service_type === "api" && a.server_index === b.server_index) ||
-      (["api", "worker"].includes(a.service_type) && ["database", "cache", "queue", "storage"].includes(b.service_type));
-    if (link) deps.push({ from_index: i, to_index: j });
-  }));
-  return deps;
-}
-
-function TemplateWizard({ client, onDone }: { client: Client; onDone: () => void }) {
-  const { toast } = useUi();
-  const lk = useLookups();
-  const roleOptions = lk.serverRoles.map((r) => ({ value: r.code, label: r.name }));
-  const code = (client.code || client.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "client";
-  const [tpl, setTpl] = useState<string>(client.architecture_type === "custom" ? "three_tier" : client.architecture_type);
-  const [env, setEnv] = useState("");
-  const [{ servers, services }, setPlan] = useState(() => preset(tpl, code));
-  const [busy, setBusy] = useState(false);
-
-  const choose = (t: string) => { setTpl(t); setPlan(preset(t, code)); };
-  const setSrv = (i: number, k: keyof WServer, v: string | string[]) => setPlan((p) => ({ ...p, servers: p.servers.map((s, j) => (j === i ? { ...s, [k]: v } : s)) }));
-  const setSvc = (i: number, k: keyof WService, v: string | boolean | number) => setPlan((p) => ({ ...p, services: p.services.map((s, j) => (j === i ? { ...s, [k]: v } : s)) }));
-
-  const submit = async () => {
-    const envId = Number(env || lk.environments[0]?.id);
-    if (!envId) return toast("Pick an environment", true);
-    if (servers.some((s) => !s.roles.length)) return toast("Give every server at least one role", true);
-    const active = services.filter((s) => s.on && s.application && s.component);
-    setBusy(true);
-    try {
-      const r = await api.post<{ servers: number; services: number }>(`/clients/${client.id}/apply-template`, {
-        template: tpl,
-        servers: servers.map((s) => ({ ...s, environment_id: envId, private_ip: s.private_ip || null, public_ip: s.public_ip || null, vpn_ip: s.vpn_ip || null, ssh_user: s.ssh_user || null })),
-        services: active.map((s) => ({ ...s, port: s.port ? Number(s.port) : null })),
-        dependencies: autoDeps(active),
-      });
-      toast(`Created ${r.servers} servers and ${r.services} services`);
-      onDone();
-    } catch (e) {
-      toast((e as Error).message, true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const tiles: [string, string, string][] = [
-    ["single", "A · Single server", "Nginx, UI, API, PostgreSQL, Redis on one box"],
-    ["three_tier", "B · Three-tier", "Separate web/proxy, application and database servers"],
-    ["multi_server", "B2 · Multi-server", "Nginx + UI, API + workers, PostgreSQL and Redis on four servers"],
-    ["shared_db", "C · Shared database", "Several app servers sharing one database server"],
-    ["custom", "D · Custom", "Start empty and add what you need"],
-  ];
-
-  return (
-    <div className="grid" style={{ gap: 16 }}>
-      <div className="grid grid-4">
-        {tiles.map(([k, t, d]) => (
-          <button key={k} className="card card-pad client-card" onClick={() => choose(k)} style={{ outline: tpl === k ? "2px solid var(--primary)" : undefined }}>
-            <b>{t}</b><div className="small muted" style={{ marginTop: 4 }}>{d}</div>
-          </button>
-        ))}
-      </div>
-      <div className="card card-pad grid" style={{ gap: 12 }}>
-        <div className="row wrap">
-          <h2 style={{ margin: 0 }}>1. Servers</h2><span className="spacer" />
-          <label className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>Environment
-            <select value={env} onChange={(e) => setEnv(e.target.value)} style={{ width: 160 }}>{lk.environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
-          </label>
-          <button className="btn sm" onClick={() => setPlan((p) => ({ ...p, servers: [...p.servers, { name: `${code}-srv-${p.servers.length + 1}`, roles: ["application"], private_ip: "", public_ip: "", vpn_ip: "", ssh_user: "ubuntu" }] }))}><Plus /> Server</button>
-        </div>
-        <div className="table-wrap"><table className="tbl">
-          <thead><tr><th>#</th><th>Name</th><th>Roles</th><th>Private IP</th><th>Public IP</th><th>VPN / NetBird IP</th><th>SSH user</th><th /></tr></thead>
-          <tbody>{servers.map((s, i) => (
-            <tr key={i}><td>{i + 1}</td>
-              <td><input value={s.name} onChange={(e) => setSrv(i, "name", e.target.value)} /></td>
-              <td style={{ minWidth: 260 }}><ChipPicker options={roleOptions} value={s.roles} onChange={(v) => setSrv(i, "roles", v)} /></td>
-              <td><input className="mono" placeholder="10.0.0.10" value={s.private_ip} onChange={(e) => setSrv(i, "private_ip", e.target.value)} /></td>
-              <td><input className="mono" value={s.public_ip} onChange={(e) => setSrv(i, "public_ip", e.target.value)} /></td>
-              <td><input className="mono" placeholder="100.x.x.x" value={s.vpn_ip} onChange={(e) => setSrv(i, "vpn_ip", e.target.value)} /></td>
-              <td><input value={s.ssh_user} onChange={(e) => setSrv(i, "ssh_user", e.target.value)} style={{ width: 100 }} /></td>
-              <td>{servers.length > 1 && <button className="icon-btn" title="Remove server" aria-label="Remove server" onClick={() => setPlan((p) => ({ servers: p.servers.filter((_, j) => j !== i), services: p.services.filter((x) => x.server_index !== i).map((x) => ({ ...x, server_index: x.server_index > i ? x.server_index - 1 : x.server_index })) }))}><X /></button>}</td>
-            </tr>
-          ))}</tbody>
-        </table></div>
-
-        <div className="row"><h2 style={{ margin: 0 }}>2. Services</h2><span className="spacer" />
-          <button className="btn sm" onClick={() => setPlan((p) => ({ ...p, services: [...p.services, { on: true, server_index: 0, application: "", component: "", service_type: "other", port: "" }] }))}><Plus /> Service</button></div>
-        <div className="table-wrap"><table className="tbl">
-          <thead><tr><th /><th>On server</th><th>Application</th><th>Component</th><th>Type</th><th>Port</th></tr></thead>
-          <tbody>{services.map((s, i) => (
-            <tr key={i} style={{ opacity: s.on ? 1 : 0.45 }}>
-              <td><input type="checkbox" checked={s.on} onChange={(e) => setSvc(i, "on", e.target.checked)} /></td>
-              <td><select value={s.server_index} onChange={(e) => setSvc(i, "server_index", Number(e.target.value))}>{servers.map((x, j) => <option key={j} value={j}>{x.name}</option>)}</select></td>
-              <td><input value={s.application} onChange={(e) => setSvc(i, "application", e.target.value)} /></td>
-              <td><input value={s.component} onChange={(e) => setSvc(i, "component", e.target.value)} /></td>
-              <td><select value={s.service_type} onChange={(e) => setSvc(i, "service_type", e.target.value)}>{Object.entries(SERVICE_STYLE).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></td>
-              <td><input className="mono" value={s.port} onChange={(e) => setSvc(i, "port", e.target.value)} style={{ width: 90 }} /></td>
-            </tr>
-          ))}</tbody>
-        </table></div>
-        <p className="small muted" style={{ margin: 0 }}>
-          Nothing is assumed: only checked services are created, all values stay editable afterwards. Connections are suggested automatically
-          (proxy → UI/API, API → database/cache/queue/storage) and can be changed in the diagram. Nothing is installed or changed on real servers.
-        </p>
-        <div className="row"><span className="spacer" /><button className="btn primary" disabled={busy} onClick={submit}>{busy ? "Creating…" : `Create ${servers.length} servers & ${services.filter((s) => s.on).length} services`}</button></div>
       </div>
     </div>
   );

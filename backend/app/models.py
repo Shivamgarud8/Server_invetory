@@ -228,7 +228,11 @@ class ClientServer(Base):
     client_id: Mapped[int] = mapped_column(ForeignKey("clients.id", ondelete="CASCADE"), primary_key=True)
     server_id: Mapped[int] = mapped_column(ForeignKey("servers.id", ondelete="CASCADE"), primary_key=True, index=True)
     notes: Mapped[str | None] = mapped_column(String(255))
+    # Nginx usage chosen by hand: dedicated | shared; NULL = automatic (count of clients on the server)
+    usage: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = _ts()
+
+    __table_args__ = (CheckConstraint("usage IN ('dedicated', 'shared')", name="ck_client_servers_usage"),)
 
     client: Mapped[Client] = relationship(lazy="joined")
     server: Mapped["Server"] = relationship(back_populates="client_links")

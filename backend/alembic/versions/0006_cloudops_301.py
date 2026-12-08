@@ -25,7 +25,13 @@ def upgrade() -> None:
     op.add_column("server_specs", sa.Column("extra_storage_gb", sa.Numeric(12, 2)))
     op.add_column("servers", sa.Column("role_details", postgresql.JSONB()))
 
+    # --- Client ↔ server link: Nginx "dedicated" / "shared" chosen by hand (NULL = counted automatically)
+    op.add_column("client_servers", sa.Column("usage", sa.String(16)))
+    op.create_check_constraint("ck_client_servers_usage", "client_servers", "usage IN ('dedicated', 'shared')")
+
 
 def downgrade() -> None:
+    op.drop_constraint("ck_client_servers_usage", "client_servers", type_="check")
+    op.drop_column("client_servers", "usage")
     op.drop_column("servers", "role_details")
     op.drop_column("server_specs", "extra_storage_gb")
