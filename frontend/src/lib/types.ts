@@ -390,5 +390,16 @@ export interface DeployRequest {
   created_at: string; updated_at: string;
   targets: { id: number; component: string; client_name: string | null; server_name: string | null; current_version: string }[];
   actions: DeployAction[];
-  comments: { id: number; author: string; kind: "comment" | "event"; body: string; created_at: string }[] | null;
+  comments: DeployComment[] | null;
+  // 3.1.0 email thread
+  email_status: "sent" | "failed" | "disabled" | null;
+  email_error: string | null;
+  email_subject?: string | null; // detail only
+  email_to: string[];
+  email_cc: string[];
 }
+export interface DeployComment {
+  id: number; author: string; kind: "comment" | "event"; body: string; created_at: string;
+  source: "portal" | "email"; author_email: string | null; email_status: "sent" | "failed" | "disabled" | "received" | null;
+}
+export interface DeployEmailMeta { email_enabled: boolean; smtp_ready: boolean; to: string[]; cc: string[]; cc_requester: boolean; my_email: string | null; imap_enabled: boolean }

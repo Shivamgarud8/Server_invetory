@@ -4,7 +4,7 @@ import {
   Users, type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { Footer, ThemeSwitcher, useTheme } from "../lib/theme";
 import { AllDraftsButton } from "./form";
@@ -173,6 +173,8 @@ export function Layout() {
           {me.all_environments ? <span className="badge gray">All environments</span> : me.environments.map((e) => <EnvBadge key={e.id} env={e} />)}
           {!me.totp_enabled && <NavLink to="/profile" className="badge warn" title="Enable two-factor authentication">2FA off</NavLink>}
           <span className="spacer" />
+          {can("deployments.request") && <Link to="/deployments?new=1" className="btn sm primary"
+            title="Ask for a new version to be deployed: it is emailed to DevOps with the approver in CC"><Rocket /> Deployment request</Link>}
           <AllDraftsButton />
           <button className="icon-btn" onClick={keyClick} title="Triple-click (or Ctrl+Shift+G) to open the password generator"
             aria-label="Password generator (triple-click)"><KeyRound /></button>

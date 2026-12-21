@@ -1,11 +1,12 @@
 /** Deployment requests: ask → review → deploy outside the portal → mark deployed or failed.
  *  Marking "deployed" updates the version on every target and writes version history. */
-import { ChevronRight, ExternalLink, Plus } from "lucide-react";
+import { ChevronRight, ExternalLink, Mail, Plus, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHead } from "../components/Layout";
 import { GroupEditor, MemberChips } from "../components/groups";
 import { FormModal } from "../components/form";
+import { DeployEmailSettings, EmailPreview } from "../components/deployEmail";
 import { ClientChip, EnvBadge, Field, Modal, StatusIcon, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -31,7 +32,7 @@ export function DeployStatusBadge({ status }: { status: DeployStatus }) {
   return <span className={`badge ${cls}`} title={help}>{label}</span>;
 }
 
-type Tab = "requests" | "groups";
+type Tab = "requests" | "groups" | "email";
 
 export function DeployRequests() {
   const { can } = useAuth();
@@ -39,6 +40,7 @@ export function DeployRequests() {
   const seeRequests = REQUEST_PERMS.some(can);
   const tab: Tab = !seeRequests ? "groups" : (sp.get("tab") as Tab) || "requests";
   const openId = Number(sp.get("request")) || null;
+  const startNew = sp.get("new") === "1";
   return (
     <>
       <PageHead title="Deployments" sub="Ask for a new version, get it approved, then record that it is live." />
@@ -48,25 +50,34 @@ export function DeployRequests() {
       <div className="tabs">
         {seeRequests && <button className={tab === "requests" ? "active" : ""} onClick={() => setSp({})}>Requests</button>}
         <button className={tab === "groups" ? "active" : ""} onClick={() => setSp({ tab: "groups" })}>Deployment groups</button>
+        {can("reports.manage") && <button className={tab === "email" ? "active" : ""} onClick={() => setSp({ tab: "email" })}><Mail size={14} /> Email</button>}
       </div>
       {!seeRequests && <div className="alert info" style={{ marginBottom: 12 }}>
         You can manage deployment groups. To see or make deployment requests you need the Deployments
         “Request”, “View”, “Review” or “Deploy” permission.</div>}
-      {tab === "requests" ? <RequestList openId={openId} onOpen={(id) => setSp(id ? { request: String(id) } : {})} />
-        : <DeploymentGroups canEdit={can("deployments.manage")} />}
+      {tab === "requests" ? <RequestList openId={openId} startNew={startNew} onOpen={(id) => setSp(id ? { request: String(id) } : {})} />
+        : tab === "email" && can("reports.manage") ? <DeployEmailSettings />
+          : <DeploymentGroups canEdit={can("deployments.manage")} />}
     </>
   );
 }
 
 // ---------------------------------------------------------------- list
 
-function RequestList({ openId, onOpen }: { openId: number | null; onOpen: (id: number | null) => void }) {
+function RequestList({ openId, startNew, onOpen }: { openId: number | null; startNew: boolean; onOpen: (id: number | null) => void }) {
   const { can } = useAuth();
   const [state, setState] = useState<"open" | "done" | "">("open");
   const [mine, setMine] = useState(false);
   const seeAll = can("deployments.view") || can("deployments.review") || can("deployments.deploy");
   const { data, error, reload, loading } = useLoad(() => api.get<DeployRequest[]>("/deploy-requests", { state, mine: mine ? "true" : "" }), [state, mine]);
   const [form, setForm] = useState<DeployRequest | "new" | null>(null);
+  // the "Deployment request" button in the top bar links here with ?new=1
+  useEffect(() => {
+    if (startNew) {
+      if (can("deployments.request")) setForm("new");
+      onOpen(null);
+    }
+  }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="card">
@@ -101,7 +112,7 @@ function RequestList({ openId, onOpen }: { openId: number | null; onOpen: (id: n
                     <div className="small muted">{r.targets.length} target{r.targets.length === 1 ? "" : "s"}</div>
                   </td>
                   <td className="mono nowrap"><span className="muted">{r.current_version || "—"}</span> → <b>{r.requested_version}</b></td>
-                  <td><DeployStatusBadge status={r.status} /></td>
+                  <td><DeployStatusBadge status={r.status} />{r.email_status === "failed" && <> <span className="badge danger" title={r.email_error || ""}><Mail size={11} /> not emailed</span></>}</td>
                   <td>{r.requested_by_name}</td>
                   <td className="small muted nowrap" title={fmtDate(r.updated_at, true)}>{timeAgo(r.updated_at)}</td>
                 </tr>
@@ -197,7 +208,8 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
     setBusy(true);
     try {
       const r = initial ? await api.put<DeployRequest>(`/deploy-requests/${initial.id}`, body) : await api.post<DeployRequest>("/deploy-requests", body);
-      toast(initial ? "Request updated" : "Request sent for review");
+      if (r.email_status === "failed") toast(`${initial ? "Request updated" : "Request saved"}, but the email could not be sent: ${r.email_error || "unknown error"}. Open it and press Resend email.`, true);
+      else toast(initial ? "Request updated" : r.email_status === "sent" ? "Request sent for review and emailed" : "Request sent for review");
       onSaved(r);
     } catch (e) {
       toast((e as Error).message, true);
@@ -274,6 +286,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: DeployRequest | n
         <Field label="New version" required><input className="mono" value={f.requested_version} onChange={(e) => set("requested_version", e.target.value)} placeholder="e.g. 4.27.0" /></Field>
         <Field label="Image tag (optional — replaces only the tag of each target's image)"><input className="mono" value={f.image_tag} onChange={(e) => set("image_tag", e.target.value)} /></Field>
         <Field label="Notes for the reviewer" full><textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="What changes, any downtime, when to deploy…" /></Field>
+        {!initial && <div className="full"><EmailPreview /></div>}
       </div>
     </FormModal>
   );
@@ -293,7 +306,8 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
       const next = await api.post<DeployRequest>(`/deploy-requests/${id}/${path}`, body);
       setData(next);
       onChanged();
-      if (done) toast(done);
+      if (next.email_status === "failed") toast(`${done || "Saved"}, but the email could not be sent: ${next.email_error || "unknown error"}`, true);
+      else if (done) toast(done);
       return true;
     } catch (e) {
       toast((e as Error).message, true);
@@ -315,6 +329,20 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
         ? <p>All {r.targets.length} target(s) will be recorded as running <b className="mono">{r.requested_version}</b>. Only do this after the deployment is really live.</p>
         : <p>Versions stay as they are. Add the reason in the comment box first if you can.</p>, res === "failed");
     if (ok && (await act("result", { result: res, notes: comment }, res === "deployed" ? "Versions updated" : "Marked failed"))) setComment("");
+  };
+  const resend = async () => {
+    setBusy(true);
+    try {
+      setData(await api.post<DeployRequest>(`/deploy-requests/${id}/resend-email`));
+      onChanged();
+      toast("Email sent");
+    } catch (e) {
+      toast((e as Error).message, true);
+      onChanged();
+      api.get<DeployRequest>(`/deploy-requests/${id}`).then(setData).catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
   };
   const cancel = async () => {
     if (await confirm("Cancel this request?", <p>It will be closed. You can make a new one later.</p>, true)) await act("cancel", undefined, "Cancelled");
@@ -367,11 +395,29 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
         </table>
       </div>
 
+      {r.email_status && r.email_status !== "disabled" && <>
+        <h3 style={{ marginTop: 18 }}>Email thread</h3>
+        <div className={`alert ${r.email_status === "failed" ? "danger" : "info"} small`}>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Mail size={14} />
+            <span className="mono">{r.email_subject || "—"}</span>
+            <span className="spacer" />
+            {can("comment") && <button className="btn sm" disabled={busy} onClick={resend}><Send /> {r.email_status === "failed" ? "Resend email" : "Send again"}</button>}
+          </div>
+          <div style={{ marginTop: 4 }}><b>To:</b> {r.email_to.join(", ") || "—"} · <b>CC:</b> {r.email_cc.join(", ") || "—"}</div>
+          {r.email_status === "failed"
+            ? <div style={{ marginTop: 4 }}><b>The last email was not sent:</b> {r.email_error}</div>
+            : <div className="muted" style={{ marginTop: 4 }}>Every update below goes to this one thread. Answers sent with “Reply all” are added here.</div>}
+        </div>
+      </>}
+
       <h3 style={{ marginTop: 18 }}>Activity</h3>
       <div className="timeline">
         {r.comments?.map((c) => (
           <div key={c.id} className={`timeline-item ${c.kind === "event" ? "event" : ""}`}>
-            <div className="small muted"><b className="text">{c.author}</b> · {fmtDate(c.created_at, true)}</div>
+            <div className="small muted"><b className="text">{c.author}</b> · {fmtDate(c.created_at, true)}
+              {c.source === "email" && <> <span className="badge gray" title={c.author_email || ""}><Mail size={11} /> via email</span></>}
+              {c.email_status === "failed" && <> <span className="badge danger">not emailed</span></>}</div>
             <div style={{ whiteSpace: "pre-wrap" }} className={c.kind === "event" ? "muted" : ""}>{c.body}</div>
           </div>
         ))}

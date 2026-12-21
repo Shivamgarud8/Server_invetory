@@ -1,5 +1,5 @@
 """Background worker (separate container): scheduled email reports, server/domain/SSL checks, daily config
-snapshots and monitoring-history cleanup.
+snapshots, monitoring-history cleanup and replies to deployment-request emails.
 
 Runs even when nobody has the dashboard open. A PostgreSQL advisory lock guarantees only one
 scheduler acts at a time, so running extra copies never sends duplicate emails.
@@ -18,7 +18,7 @@ LOCK_ID = 7240099
 
 
 def tick() -> None:
-    from . import backup, health, monitoring, reports
+    from . import backup, deploy_mail, health, monitoring, reports
     from .config import get_settings
     from .db import SessionLocal, engine
 
@@ -74,6 +74,16 @@ def tick() -> None:
                     reports.save(db, reports.MONITOR_KEY, mon)
                     db.commit()
                     log.info("Daily configuration snapshot saved")
+
+                # 4. "Reply all" answers to deployment-request emails (IMAP, 3.1.0)
+                if deploy_mail.due_for_sync(deploy_mail.load(db), now):
+                    try:
+                        res = deploy_mail.sync_replies(db, now)
+                        db.commit()
+                        if res["added"]:
+                            log.info("Deployment-request replies read: %s", res)
+                    except ValueError as e:  # stored in the settings and shown on the Email tab
+                        log.warning("Deployment-request mailbox check failed: %s", e)
         finally:
             lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": LOCK_ID})
             lock_conn.commit()
