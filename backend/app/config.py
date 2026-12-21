@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # Public address users open, e.g. https://10.80.0.106 or https://infra.tagid.internal
     public_url: str = ""
     default_theme: str = "system"  # light | dark | system
+    # Deployment-request email (3.2.0): starting To / CC until someone saves Deployments → Email (comma-separated)
+    deploy_email_to: str = ""
+    deploy_email_cc: str = ""
 
     # Database — either the individual DB_* settings (preferred) or a full DATABASE_URL
     db_host: str = "localhost"

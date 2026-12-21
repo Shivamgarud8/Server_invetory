@@ -8,6 +8,7 @@ Users limited to some environments see a group only when its environment is one 
 only its members on their servers; they edit only groups of their own environments.
 """
 import re
+from urllib.parse import unquote
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -38,6 +39,7 @@ from ..schemas import (
     ConsistencyOut,
     ConsistencyRow,
     DeployCommentOut,
+    DeployPlaceOut,
     DeployRequestIn,
     DeployRequestOut,
     DeployResultIn,
@@ -288,6 +290,9 @@ def _out(p: Principal, r: DeploymentRequest, with_comments: bool = False) -> Dep
         targets=[DeployTargetOut(id=d.id, component=d.component, client_name=d.client.name if d.client else None,
                                  server_name=d.server.name if d.server else None, current_version=d.current_version)
                  for d in r.targets],
+        form=r.form or "inventory", server_id=r.server_id, server_name=r.server.name if r.server else None,
+        place_label=r.place_label, deploy_date=r.deploy_date, window_start=r.window_start, window_end=r.window_end,
+        anytime=bool(r.anytime), requester_email=r.requester_email,
         actions=_actions(p, r),
         comments=[DeployCommentOut.model_validate(c) for c in r.comments] if with_comments else None,
         email_status=r.email_status, email_error=r.email_error,
@@ -363,7 +368,77 @@ def _resolve_targets(db: Session, p: Principal, body: DeployRequestIn) -> list[A
     return list(db.scalars(stmt.order_by(ApplicationVersion.id)).unique())
 
 
+# github.com/<org>/<repo>/releases/tag/<tag> or …/tree/<branch>
+_GITHUB = re.compile(r"^https?://(?:www\.)?github\.com/[^/]+/([^/?#]+)(?:/(?:releases/tag|tree)/([^?#]+))?", re.I)
+
+
+def github_parts(url: str) -> tuple[str | None, str | None]:
+    """(repository, tag or branch) from a GitHub link; (None, None) when it is not one."""
+    m = _GITHUB.match(url or "")
+    if not m:
+        return None, None
+    repo = m.group(1).removesuffix(".git")
+    ref_ = unquote(m.group(2)).rstrip("/") if m.group(2) else None
+    return repo[:128], (ref_[:64] if ref_ else None)
+
+
+def place_name(client_name: str | None, server: Server) -> str:
+    ip = server.primary_ip
+    return (f"{client_name} / " if client_name else "") + server.name + (f" ({ip})" if ip else "")
+
+
+def _apply_simple(db: Session, p: Principal, r: DeploymentRequest, body: DeployRequestIn) -> None:
+    """The developers' form: where (client / server), when, which GitHub release, notes. No tracked targets."""
+    client = None
+    if body.client_id is not None:
+        client = db.get(Client, body.client_id)
+        if not client:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown client")
+    if body.server_id:
+        srv = db.get(Server, body.server_id)
+        if not srv or not p.can_env(srv.environment_id):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown server")
+        env_id, label = srv.environment_id, place_name(client.name if client else None, srv)
+    else:
+        srv, env_id, label = None, body.environment_id, body.place_label
+        p.require_env(env_id)
+        get_env(db, env_id)
+    repo, ref_ = github_parts(body.github_release_url or "")
+    r.form = "simple"
+    r.application_id, r.application_name = None, repo or "GitHub release"
+    r.component, r.client_id, r.server_id, r.environment_id = None, client.id if client else None, \
+        srv.id if srv else None, env_id
+    r.place_label = (label or "")[:255]
+    r.release_group_id = r.deployment_group_id = None
+    r.current_version, r.requested_version = None, body.requested_version or ref_ or "see GitHub link"
+    r.github_release_url, r.image_tag, r.notes = body.github_release_url, None, body.notes
+    r.deploy_date, r.window_start, r.window_end, r.anytime = body.deploy_date, body.window_start, body.window_end, \
+        body.anytime
+    r.requester_email = str(body.requester_email) if body.requester_email else (p.user.email or None)
+    r.targets = []
+
+
+def when_text(r: DeploymentRequest) -> str:
+    """"23 Dec 2026, anytime" / "23 Dec 2026, 21:00–23:00" / "" for inventory requests."""
+    if not r.deploy_date:
+        return ""
+    day = r.deploy_date.strftime("%d %b %Y")
+    if r.anytime or not r.window_start:
+        return f"{day}, anytime"
+    return f"{day}, {r.window_start:%H:%M}" + (f"–{r.window_end:%H:%M}" if r.window_end else "")
+
+
+def _summary(r: DeploymentRequest) -> str:
+    """One line for the activity list."""
+    if r.form == "simple":
+        return f"{r.application_name} {r.requested_version} on {r.place_label} — {when_text(r)}"
+    return f"{r.application_name}{' / ' + r.component if r.component else ''} {r.requested_version} " \
+           f"on {len(r.targets)} target(s)"
+
+
 def _apply_body(db: Session, p: Principal, r: DeploymentRequest, body: DeployRequestIn) -> None:
+    if body.form == "simple":
+        return _apply_simple(db, p, r, body)
     p.require_env(body.environment_id)
     get_env(db, body.environment_id)
     app_ = db.get(Application, body.application_id)
@@ -387,6 +462,9 @@ def _apply_body(db: Session, p: Principal, r: DeploymentRequest, body: DeployReq
     r.requested_version = body.requested_version
     r.github_release_url, r.image_tag, r.notes = body.github_release_url, body.image_tag, body.notes
     r.targets = targets
+    r.form, r.server_id, r.place_label = "inventory", None, None
+    r.deploy_date = r.window_start = r.window_end = r.requester_email = None
+    r.anytime = False
 
 
 @router.get("/deploy-requests", response_model=list[DeployRequestOut])
@@ -408,6 +486,26 @@ def list_requests(mine: bool = False, state: str | None = None, db: Session = De
     return [_out(p, r) for r in rows]
 
 
+@router.get("/deploy-requests/places", response_model=list[DeployPlaceOut])
+def list_places(db: Session = Depends(get_db), p: Principal = Depends(_user)):
+    """Choices for the simple form's Client / Server field, from the client architecture: every client with each of
+    its servers, then servers without a client. Only environments the user may see."""
+    _need_any(p, "deployments.request", "deployments.review", "deployments.deploy")
+    servers = db.scalars(scope(select(Server), Server.environment_id, p.env_ids())
+                         .where(Server.status != "Decommissioned").order_by(Server.name)).unique().all()
+    out: list[DeployPlaceOut] = []
+    alone: list[DeployPlaceOut] = []
+    for s in servers:
+        row = {"server_id": s.id, "server_name": s.name, "ip": s.primary_ip, "environment": s.environment}
+        links = sorted(s.client_links, key=lambda link: link.client.name.lower())
+        for link in links:
+            out.append(DeployPlaceOut(client_id=link.client_id, client_name=link.client.name, **row))
+        if not links:
+            alone.append(DeployPlaceOut(client_id=None, client_name=None, **row))
+    out.sort(key=lambda x: (x.client_name or "").lower())
+    return out + alone
+
+
 @router.get("/deploy-requests/{req_id}", response_model=DeployRequestOut)
 def get_request(req_id: int, db: Session = Depends(get_db), p: Principal = Depends(_user)):
     return _out(p, _get_req(db, p, req_id), with_comments=True)
@@ -420,7 +518,7 @@ def create_request(body: DeployRequestIn, request: Request, db: Session = Depend
     r = DeploymentRequest(status="submitted", requested_by_id=p.user.id, requested_by_name=p.user.username)
     _apply_body(db, p, r, body)
     db.add(r)
-    _event(r, p.user.username, f"Requested {r.application_name} {r.requested_version} on {len(r.targets)} target(s)")
+    _event(r, p.user.username, f"Requested {_summary(r)}")
     db.flush()
     audit(db, request, "DEPLOY_REQUEST_CREATED", p.user, entity_type="deploy_request", entity_id=r.id,
           entity_label=f"#{r.id} {r.application_name} → {r.requested_version}")
@@ -441,8 +539,7 @@ def update_request(req_id: int, body: DeployRequestIn, request: Request, db: Ses
         c = _event(r, p.user.username, "Updated and sent for review again")
     else:
         c = _event(r, p.user.username, "Edited the request")
-    c.body += f" — now {r.application_name}{' / ' + r.component if r.component else ''} {r.requested_version} " \
-              f"on {len(r.targets)} target(s)"
+    c.body += f" — now {_summary(r)}"
     audit(db, request, "DEPLOY_REQUEST_UPDATED", p.user, entity_type="deploy_request", entity_id=r.id,
           entity_label=f"#{r.id} {r.application_name} → {r.requested_version}")
     db.commit()
@@ -521,8 +618,9 @@ def record_result(req_id: int, body: DeployResultIn, request: Request, db: Sessi
                               github_url=r.github_release_url, source="deployment", request_id=r.id)
                 changed += 1
         r.status = "deployed"
-        c = _event(r, who, f"Marked deployed — {changed} of {len(r.targets)} target(s) updated to {r.requested_version}"
-               + (f". {body.notes}" if body.notes else ""))
+        done = f"{changed} of {len(r.targets)} target(s) updated to {r.requested_version}" if r.targets \
+            else f"{r.application_name} {r.requested_version} on {r.place_label or 'the server'}"
+        c = _event(r, who, f"Marked deployed — {done}" + (f". {body.notes}" if body.notes else ""))
         action = "DEPLOY_REQUEST_DEPLOYED"
     else:
         r.status = "failed"
