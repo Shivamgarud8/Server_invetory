@@ -14,8 +14,9 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
+from .. import deploy_mail
 from ..audit import audit
 from ..db import get_db
 from ..deps import Principal, get_principal
@@ -289,11 +290,33 @@ def _out(p: Principal, r: DeploymentRequest, with_comments: bool = False) -> Dep
                  for d in r.targets],
         actions=_actions(p, r),
         comments=[DeployCommentOut.model_validate(c) for c in r.comments] if with_comments else None,
+        email_status=r.email_status, email_error=r.email_error,
+        **(_email_out(r) if with_comments else {}),
     )
 
 
-def _event(r: DeploymentRequest, who: str, body: str, kind: str = "event") -> None:
-    r.comments.append(DeploymentComment(author=who, kind=kind, body=body))
+def _email_out(r: DeploymentRequest) -> dict:
+    """Who is on the request's email thread (detail view only)."""
+    db = object_session(r)
+    cfg = deploy_mail.load(db)
+    to, cc = deploy_mail.recipients(db, r, cfg)
+    return {"email_subject": r.email_subject or deploy_mail.subject_for(r, cfg), "email_to": to, "email_cc": cc}
+
+
+def _event(r: DeploymentRequest, who: str, body: str, kind: str = "event") -> DeploymentComment:
+    c = DeploymentComment(author=who, kind=kind, body=body, source="portal")
+    r.comments.append(c)
+    return c
+
+
+def _mail(db: Session, r: DeploymentRequest, c: DeploymentComment | None = None) -> None:
+    """After the change is committed: mail it into the request's thread (3.1.0). A mail failure never undoes the
+    change; it is stored on the request (email_status / email_error) and shown in the UI."""
+    if c is None:
+        deploy_mail.send_request(db, r)
+    else:
+        deploy_mail.send_update(db, r, c)
+    db.commit()
 
 
 _VERSION_LIKE = re.compile(r"^[vV]?\d")
@@ -402,6 +425,7 @@ def create_request(body: DeployRequestIn, request: Request, db: Session = Depend
     audit(db, request, "DEPLOY_REQUEST_CREATED", p.user, entity_type="deploy_request", entity_id=r.id,
           entity_label=f"#{r.id} {r.application_name} → {r.requested_version}")
     db.commit()
+    _mail(db, r)
     return _out(p, r, with_comments=True)
 
 
@@ -414,12 +438,15 @@ def update_request(req_id: int, body: DeployRequestIn, request: Request, db: Ses
     _apply_body(db, p, r, body)
     if r.status == "changes_requested" and r.requested_by_id == p.user.id:
         r.status = "submitted"
-        _event(r, p.user.username, "Updated and sent for review again")
+        c = _event(r, p.user.username, "Updated and sent for review again")
     else:
-        _event(r, p.user.username, "Edited the request")
+        c = _event(r, p.user.username, "Edited the request")
+    c.body += f" — now {r.application_name}{' / ' + r.component if r.component else ''} {r.requested_version} " \
+              f"on {len(r.targets)} target(s)"
     audit(db, request, "DEPLOY_REQUEST_UPDATED", p.user, entity_type="deploy_request", entity_id=r.id,
           entity_label=f"#{r.id} {r.application_name} → {r.requested_version}")
     db.commit()
+    _mail(db, r, c)
     return _out(p, r, with_comments=True)
 
 
@@ -428,9 +455,11 @@ def add_comment(req_id: int, body: CommentIn, db: Session = Depends(get_db), p: 
     r = _get_req(db, p, req_id)
     if "comment" not in _actions(p, r):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the requester, reviewers and deployers can comment on this request")
-    _event(r, p.user.username, body.body.strip(), kind="comment")
+    c = _event(r, p.user.username, body.body.strip(), kind="comment")
+    c.author_email = p.user.email
     r.updated_at = datetime.now(timezone.utc)
     db.commit()
+    _mail(db, r, c)
     return _out(p, r, with_comments=True)
 
 
@@ -452,10 +481,11 @@ def review_request(req_id: int, body: ReviewIn, request: Request, db: Session = 
     new_status, text, action = _REVIEW[body.action]
     r.status = new_status
     r.reviewed_by_name, r.reviewed_at = p.user.username, datetime.now(timezone.utc)
-    _event(r, p.user.username, text + (f": {body.comment.strip()}" if body.comment and body.comment.strip() else ""))
+    c = _event(r, p.user.username, text + (f": {body.comment.strip()}" if body.comment and body.comment.strip() else ""))
     audit(db, request, action, p.user, entity_type="deploy_request", entity_id=r.id,
           entity_label=f"#{r.id} {r.application_name} → {r.requested_version}")
     db.commit()
+    _mail(db, r, c)
     return _out(p, r, with_comments=True)
 
 
@@ -465,10 +495,11 @@ def cancel_request(req_id: int, request: Request, db: Session = Depends(get_db),
     if "cancel" not in _actions(p, r):
         raise HTTPException(status.HTTP_409_CONFLICT, "This request cannot be cancelled")
     r.status = "cancelled"
-    _event(r, p.user.username, "Cancelled")
+    c = _event(r, p.user.username, "Cancelled")
     audit(db, request, "DEPLOY_REQUEST_CANCELLED", p.user, entity_type="deploy_request", entity_id=r.id,
           entity_label=f"#{r.id} {r.application_name} → {r.requested_version}")
     db.commit()
+    _mail(db, r, c)
     return _out(p, r, with_comments=True)
 
 
@@ -490,14 +521,30 @@ def record_result(req_id: int, body: DeployResultIn, request: Request, db: Sessi
                               github_url=r.github_release_url, source="deployment", request_id=r.id)
                 changed += 1
         r.status = "deployed"
-        _event(r, who, f"Marked deployed — {changed} of {len(r.targets)} target(s) updated to {r.requested_version}"
+        c = _event(r, who, f"Marked deployed — {changed} of {len(r.targets)} target(s) updated to {r.requested_version}"
                + (f". {body.notes}" if body.notes else ""))
         action = "DEPLOY_REQUEST_DEPLOYED"
     else:
         r.status = "failed"
-        _event(r, who, "Marked failed — versions were not changed" + (f". {body.notes}" if body.notes else ""))
+        c = _event(r, who, "Marked failed — versions were not changed" + (f". {body.notes}" if body.notes else ""))
         action = "DEPLOY_REQUEST_FAILED"
     audit(db, request, action, p.user, entity_type="deploy_request", entity_id=r.id,
           entity_label=f"#{r.id} {r.application_name} → {r.requested_version}", details={"notes": body.notes})
     db.commit()
+    _mail(db, r, c)
+    return _out(p, r, with_comments=True)
+
+
+@router.post("/deploy-requests/{req_id}/resend-email", response_model=DeployRequestOut)
+def resend_email(req_id: int, request: Request, db: Session = Depends(get_db), p: Principal = Depends(_user)):
+    """Send the full request into its email thread again (or for the first time, after a mail failure)."""
+    r = _get_req(db, p, req_id)
+    if "comment" not in _actions(p, r):  # the requester, reviewers and deployers
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the requester, reviewers and deployers can resend the email")
+    err = deploy_mail.send_request(db, r, resend=bool(r.email_message_id))
+    audit(db, request, "DEPLOY_REQUEST_EMAIL_SENT", p.user, entity_type="deploy_request", entity_id=r.id,
+          entity_label=f"#{r.id} {r.application_name} → {r.requested_version}", details={"error": err})
+    db.commit()
+    if err:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, err)
     return _out(p, r, with_comments=True)

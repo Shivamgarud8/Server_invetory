@@ -100,7 +100,7 @@ With the default **server-db** there is nothing else to fill in, so go straight 
 | `APP_NAME` | `TagID Infra Manager` | Footer and browser title |
 | `APP_ENV` | `production` | `development` enables `/api/docs` |
 | `APP_WORKERS` | `2` | Backend worker processes |
-| `APP_VERSION` | `3.0.1` | Docker image tag |
+| `APP_VERSION` | `3.1.0` | Docker image tag |
 | `TZ` | `Asia/Kolkata` | Time zone |
 | `DEFAULT_THEME` | `system` | `light`, `dark` or `system`. Each user can change it |
 
@@ -312,6 +312,29 @@ The app password is stored encrypted and never appears in emails or exports. If 
 - **Restore** on a fresh portal (for example after the server is lost): upload the file (plus the passphrase for a bundle) → review the preview → confirm with your password. A pre-import snapshot is taken first. Restoring only writes inventory records; it never runs commands or changes passwords on real servers.
 - The scheduler also stores a daily snapshot (the last 30 are kept, visible on the same page).
 
+## 8c. Deployment request emails
+
+Every deployment request becomes **one email thread**: the first email has all the details, and each later step
+(comment, edit, approve, send back, reject, cancel, deployed, failed) is a reply in the same thread. Gmail and
+Outlook show it as one conversation.
+
+1. Set up the mail account first in **Email & Reports** ([8a](#8a-email-reports-eg-every-15-days)). For Gmail, use the
+   Gmail address as the username and a 16-character **app password**. You do not have to turn on automatic reports.
+2. Go to **Deployments → Email** (needs the *Email & Reports: manage* permission).
+   - **To**: who deploys, e.g. the DevOps team address. Empty = the report recipients.
+   - **CC**: the approving manager (e.g. Nihar). Copied on every message of every request.
+   - **Also CC the person who made the request**: on by default. Uses the email address of their user account,
+     so give every developer an email address in **User Management**.
+3. Optional, **Replies by email**: tick *Add "Reply all" answers…* and press **Check mailbox now**. The scheduler
+   then reads the same mailbox over IMAP (`imap.gmail.com:993`, same login and app password) every 2 minutes and adds
+   replies to the request's activity, marked *via email*. It accepts replies only from people on the thread or with a
+   CloudOps account, never treats an email as an approval, and never deletes or marks mail as read.
+4. Give the approver the **Manager** role (or any role with *Deployments: approve*), so they can approve in CloudOps.
+
+Developers click **Deployment request** in the top bar (or **New deployment request** on the Deployments page). The
+form shows who will get the email. If sending fails, the request is still saved: the list shows *not emailed*, and
+the request has a **Resend email** button.
+
 ## 9. Move to another server (e.g. 106 → new server)
 
 Everything lives in PostgreSQL, plus `.env`. Copy the old `.env`, keep its keys, and change only the server and DB lines.
@@ -366,11 +389,11 @@ bash -c '. scripts/_env.sh && pg "$DB_USER" "$DB_PASSWORD" psql -d "$DB_NAME" -A
 cd ~/DevOps/Server_invetory
 ./scripts/backup.sh                       # database dump into BACKUP_DIR (keep it until you are happy)
 git fetch origin --tags
-git checkout staging && git pull          # 3.0.1 is on the staging branch (tag v3.0.1); use main once it is merged
-grep APP_VERSION .env                     # if it says an older version, change it to 3.0.1 (or delete the line)
-docker compose up -d --build              # builds 3.0.1 images, runs migrations, restarts the 3 containers
+git checkout staging && git pull          # 3.1.0 is on the staging branch (tag v3.1.0); use main once it is merged
+grep APP_VERSION .env                     # if it says an older version, change it to 3.1.0 (or delete the line)
+docker compose up -d --build              # builds 3.1.0 images, runs migrations, restarts the 3 containers
 docker compose ps                         # backend, frontend, scheduler (+ server-db): all "Up"
-docker compose logs --tail=50 tagid-portal-backend   # look for "Running upgrade … -> 0006" and no errors
+docker compose logs --tail=50 tagid-portal-backend   # look for "Running upgrade … -> 0007" and no errors
 curl -s http://localhost:${BACKEND_PORT:-8090}/api/health
 ```
 
@@ -390,6 +413,23 @@ IPs of type *network* or *management* become *additional*; the old type is kept 
   rest *Access Password*; existing domains are numbered *Domain 1, 2, …* (oldest first) and stay on https. Nothing is
   removed: fields no longer shown in the forms (OS, Docker, owner, backup and recovery notes, client contact and
   runbook…) stay in the database and in backups.
+- **v3.1.0** (`0007`) emails deployment requests: one email thread per request with the approver in CC, and
+  "Reply all" answers added to the request's activity. It only adds columns; existing requests have no thread until
+  someone presses **Send again** on them. Set it up as in [8c](#8c-deployment-request-emails).
+
+### Going back to 3.0.1 (only if something is wrong)
+
+```bash
+docker compose stop tagid-portal-scheduler tagid-portal-backend
+docker compose run --rm --no-deps --entrypoint alembic tagid-portal-backend downgrade 0006   # undo 0007
+git checkout v3.0.1
+sed -i 's/^APP_VERSION=.*/APP_VERSION=3.0.1/' .env
+docker compose up -d --build
+docker compose exec tagid-portal-backend alembic current      # must say 0006
+```
+
+The downgrade loses only the email details of deployment requests (thread subject and message ids, send status,
+and the "via email" mark on replies). The replies themselves stay as normal comments.
 
 ### Going back to 3.0.0 (only if something is wrong)
 
@@ -477,6 +517,8 @@ because the dump does not know the 3.0.0 tables. Both ways above avoid that.
 | Browser can't open `http://<ip>:3006` | Check `docker compose ps`, that `FRONTEND_PORT` is open in the firewall, and that `BIND_IP` isn't `127.0.0.1` |
 | Scheduler log shows `relation … does not exist` once at start | Normal on the very first start: it retries every 30 s, after the backend has run the migrations |
 | No email arrives | Check **Email & Reports → Delivery history** for the SMTP error. For Gmail you need an *app password*, not your normal password |
+| Deployment request says *not emailed* | Open it: the email box shows the SMTP error. Fix the mail account in **Email & Reports**, then press **Resend email** |
+| Email replies do not show up | **Deployments → Email → Check mailbox now** shows the IMAP error. Gmail needs IMAP turned on, and the reply must keep the `[DR-0001]` subject or the thread |
 | `port is already allocated` | Another service uses that port. Change `FRONTEND_PORT` / `BACKEND_PORT` (and `PUBLIC_URL`) |
 
 ---

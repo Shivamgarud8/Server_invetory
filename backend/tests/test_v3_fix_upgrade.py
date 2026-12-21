@@ -230,7 +230,7 @@ def test_0003_upgrade_downgrade_upgrade_keeps_data(mig):
 
     alembic("upgrade", "head")
     with eng.begin() as c:
-        assert rows(c, "SELECT version_num FROM alembic_version") == [("0006",)]
+        assert rows(c, "SELECT version_num FROM alembic_version") == [("0007",)]
         assert {(comp, srv, cli) for _, comp, srv, _, cli, _ in instances(c)} == {
             ("api", "srv-app", "Metro"), ("web", "srv-app", "Metro"), ("api", "srv-combo", "Snitch"),
             ("api", None, None), ("api", "srv-mon", None), ("db", "srv-app", None)}
@@ -278,3 +278,40 @@ def test_seed_never_changes_a_custom_role_with_a_builtin_name(mig, caplog):
         db.commit()
         assert role_codes(db) == roles
     assert not [r for r in caplog.records if "Manager" in r.getMessage()]
+
+
+def test_0007_email_columns_downgrade_upgrade_keeps_requests(mig):
+    """3.1.0: the email columns come and go; requests and their conversation stay (existing comments = portal)."""
+    eng, alembic = mig
+    alembic("upgrade", "0006")
+    with eng.begin() as c:
+        c.execute(text("TRUNCATE deployment_requests RESTART IDENTITY CASCADE"))
+        env = c.execute(text("SELECT id FROM environments ORDER BY id LIMIT 1")).scalar()
+        if env is None:
+            env = c.execute(text("INSERT INTO environments (name, color, sort_order, is_production) "
+                                 "VALUES ('PROD', '#dc2626', 10, true) RETURNING id")).scalar()
+        rid = c.execute(text("INSERT INTO deployment_requests (status, application_name, environment_id, "
+                             "requested_version, requested_by_name) VALUES ('approved', 'TagID', :e, '2.0', 'dev') "
+                             "RETURNING id"), {"e": env}).scalar()
+        c.execute(text("INSERT INTO deployment_comments (request_id, author, kind, body) VALUES "
+                       "(:r, 'dev', 'event', 'Requested'), (:r, 'nihar', 'comment', 'ok')"), {"r": rid})
+    alembic("upgrade", "0007")
+    with eng.begin() as c:
+        assert rows(c, "SELECT author, source, email_message_id FROM deployment_comments ORDER BY id") == [
+            ("dev", "portal", None), ("nihar", "portal", None)]
+        c.execute(text("UPDATE deployment_requests SET email_message_id = '<a@x>', email_status = 'sent'"))
+        c.execute(text("INSERT INTO deployment_comments (request_id, author, kind, body, source, email_message_id) "
+                       "VALUES (:r, 'nihar', 'comment', 'by mail', 'email', '<b@x>')"), {"r": rid})
+        with pytest.raises(IntegrityError), c.begin_nested():  # a reply is never stored twice
+            c.execute(text("INSERT INTO deployment_comments (request_id, author, kind, body, email_message_id) "
+                           "VALUES (:r, 'x', 'comment', 'dup', '<b@x>')"), {"r": rid})
+    alembic("downgrade", "0006")
+    with eng.begin() as c:
+        assert rows(c, "SELECT status, requested_version FROM deployment_requests") == [("approved", "2.0")]
+        assert rows(c, "SELECT author, body FROM deployment_comments ORDER BY id") == [
+            ("dev", "Requested"), ("nihar", "ok"), ("nihar", "by mail")]
+        assert not rows(c, "SELECT 1 FROM information_schema.columns WHERE table_name = 'deployment_comments' "
+                           "AND column_name = 'source'")
+    alembic("upgrade", "head")
+    with eng.begin() as c:
+        assert rows(c, "SELECT count(*), min(source) FROM deployment_comments") == [(3, "portal")]

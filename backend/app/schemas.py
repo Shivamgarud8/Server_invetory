@@ -1046,6 +1046,9 @@ class DeployCommentOut(ORM):
     kind: str
     body: str
     created_at: datetime
+    source: str = "portal"  # portal | email (3.1.0)
+    author_email: str | None = None
+    email_status: str | None = None  # sent | failed | disabled | received
 
 
 class DeployRequestOut(BaseModel):
@@ -1074,6 +1077,12 @@ class DeployRequestOut(BaseModel):
     targets: list[DeployTargetOut]
     actions: list[str] = []  # what the signed-in user may do next: edit, comment, review, cancel, result
     comments: list[DeployCommentOut] | None = None  # only on the detail endpoint
+    # 3.1.0 email thread
+    email_status: str | None = None  # sent | failed | disabled
+    email_error: str | None = None
+    email_subject: str | None = None  # detail view only
+    email_to: list[str] = []
+    email_cc: list[str] = []
 
 
 class ConsistencyCell(BaseModel):
@@ -1116,3 +1125,21 @@ class AuditOut(ORM):
 class Page(BaseModel):
     total: int
     items: list
+
+
+# ---------------------------------------------------------------- deployment-request email (3.1.0)
+
+
+class DeployEmailSettingsIn(BaseModel):
+    email_enabled: bool = True
+    to: list[EmailStr] = Field(default=[], max_length=20)
+    cc: list[EmailStr] = Field(default=[], max_length=20)
+    cc_requester: bool = True
+    subject_prefix: str = Field(default="Deployment Request", min_length=1, max_length=60)
+    notify_events: bool = True
+    notify_comments: bool = True
+    imap_enabled: bool = False
+    imap_host: str = Field(default="imap.gmail.com", min_length=1, max_length=255)
+    imap_port: int = Field(default=993, ge=1, le=65535)
+    imap_folder: str = Field(default="INBOX", min_length=1, max_length=128)
+    imap_interval_minutes: int = Field(default=2, ge=1, le=1440)

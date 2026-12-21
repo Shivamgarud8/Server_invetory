@@ -174,6 +174,7 @@ commits `.env`, logs and results files; nothing from them was copied.
 - [ ] Owner/Manager roles, teams (users in many teams), client + module scoping in `deps.py`
 - [ ] Audit: module, old/new, related server/client/deployment; filters; still read-only
 - [ ] Notification rules for the 10 §17 events, multiple recipients, delivery log; TLS/SSL option; Gmail "16 chars, no spaces" hint + strip spaces
+      (3.1.0: deployment-request events are emailed as one thread per request; replies read back over IMAP)
 - [ ] SSH profiles, one-click `ssh://` link, connection status (TCP check), `ssh.connect` permission, audited
       (3.0.1: one-click **Connect** through the local `tagid-ssh://` helper with a one-time token, audited; it uses
       credentials.view + view_password, no separate `ssh.connect` yet)
@@ -242,3 +243,15 @@ Room already left in the data model (3.0.1 hides these fields from the forms but
 `servers.backup_policy`, `servers.recovery_instructions`, `clients.backup_policy`, `clients.recovery_plan`,
 `clients.runbook`. The phase would add its own table (for example `backup_jobs`: server, client, tool, schedule,
 retention, target, last run, status, last restore test) linked to servers and clients, in a new migration.
+
+## 8. Release 3.1.0 scope (2026-12-21)
+Deployment requests by email. One migration (`0007`), additive and reversible; no new permission codes.
+- [x] One email thread per request: `[DR-0001] …` subject, `Message-ID` / `In-Reply-To` / `References`, sent with the
+      Email & Reports SMTP account; To = deployers, CC = approver + requester on every message
+- [x] Every step is a reply: comment, edit, review, cancel, deployed / failed; a mail failure never blocks the request
+      (status + error on the request, **Resend email**)
+- [x] "Reply all" answers read over IMAP by the scheduler (or **Check mailbox now**): only thread members / CloudOps
+      users, deduplicated by Message-ID, quoted text stripped, never changes a request's status
+- [x] **Deployments → Email** settings (needs `reports.manage`), audited with a diff; recipients preview in the form;
+      **Deployment request** button in the top bar
+- [x] Tests: `tests/test_v31_deploy_email.py`; `test_v3_fix_upgrade.py` covers 0007 down → up

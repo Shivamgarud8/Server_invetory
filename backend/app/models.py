@@ -760,6 +760,12 @@ class DeploymentRequest(Base):
     requested_by_name: Mapped[str] = mapped_column(String(64))
     reviewed_by_name: Mapped[str | None] = mapped_column(String(64))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 3.1.0 email thread: the subject never changes; every later mail replies to the first Message-ID
+    email_subject: Mapped[str | None] = mapped_column(String(300))
+    email_message_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    email_last_message_id: Mapped[str | None] = mapped_column(String(255))
+    email_status: Mapped[str | None] = mapped_column(String(16))  # sent | failed | disabled
+    email_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts_upd()
 
@@ -786,6 +792,12 @@ class DeploymentComment(Base):
     kind: Mapped[str] = mapped_column(String(16), default="comment")
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts()
+    # 3.1.0: portal | email (a "Reply all" read back from the mailbox)
+    source: Mapped[str] = mapped_column(String(8), default="portal", server_default="portal")
+    author_email: Mapped[str | None] = mapped_column(String(255))
+    # The mail sent for this entry, or the received reply it came from (unique: a reply is never added twice)
+    email_message_id: Mapped[str | None] = mapped_column(String(255), unique=True)
+    email_status: Mapped[str | None] = mapped_column(String(16))  # sent | failed | disabled | received
 
 
 # ---------------------------------------------------------------- settings, reports, backups
