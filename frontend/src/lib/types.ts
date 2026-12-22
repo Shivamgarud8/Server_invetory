@@ -397,7 +397,13 @@ export interface DeployRequest {
   email_subject?: string | null; // detail only
   email_to: string[];
   email_cc: string[];
+  // 3.2.0 simple form (the developers' form)
+  form: "inventory" | "simple";
+  server_id: number | null; server_name: string | null; place_label: string | null;
+  deploy_date: string | null; window_start: string | null; window_end: string | null; anytime: boolean;
+  requester_email: string | null;
 }
+export interface DeployPlace { client_id: number | null; client_name: string | null; server_id: number; server_name: string; ip: string | null; environment: Environment }
 export interface DeployComment {
   id: number; author: string; kind: "comment" | "event"; body: string; created_at: string;
   source: "portal" | "email"; author_email: string | null; email_status: "sent" | "failed" | "disabled" | "received" | null;

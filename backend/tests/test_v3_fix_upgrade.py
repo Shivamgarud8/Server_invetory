@@ -230,7 +230,7 @@ def test_0003_upgrade_downgrade_upgrade_keeps_data(mig):
 
     alembic("upgrade", "head")
     with eng.begin() as c:
-        assert rows(c, "SELECT version_num FROM alembic_version") == [("0007",)]
+        assert rows(c, "SELECT version_num FROM alembic_version") == [("0008",)]
         assert {(comp, srv, cli) for _, comp, srv, _, cli, _ in instances(c)} == {
             ("api", "srv-app", "Metro"), ("web", "srv-app", "Metro"), ("api", "srv-combo", "Snitch"),
             ("api", None, None), ("api", "srv-mon", None), ("db", "srv-app", None)}
@@ -315,3 +315,36 @@ def test_0007_email_columns_downgrade_upgrade_keeps_requests(mig):
     alembic("upgrade", "head")
     with eng.begin() as c:
         assert rows(c, "SELECT count(*), min(source) FROM deployment_comments") == [(3, "portal")]
+
+
+def test_0008_simple_form_downgrade_keeps_what_the_developer_typed(mig):
+    """3.2.0: existing requests become form = inventory; on downgrade a simple request stays and its Client / Server,
+    date, time window and email move into the notes."""
+    eng, alembic = mig
+    alembic("upgrade", "0007")
+    with eng.begin() as c:
+        c.execute(text("TRUNCATE deployment_requests RESTART IDENTITY CASCADE"))
+        env = c.execute(text("SELECT id FROM environments ORDER BY id LIMIT 1")).scalar()
+        if env is None:
+            env = c.execute(text("INSERT INTO environments (name, color, sort_order, is_production) "
+                                 "VALUES ('PROD', '#dc2626', 10, true) RETURNING id")).scalar()
+        c.execute(text("INSERT INTO deployment_requests (status, application_name, environment_id, "
+                       "requested_version, requested_by_name) VALUES ('approved', 'TagID', :e, '2.0', 'dev')"),
+                  {"e": env})
+    alembic("upgrade", "0008")
+    with eng.begin() as c:
+        assert rows(c, "SELECT form, anytime, place_label FROM deployment_requests") == [("inventory", False, None)]
+        c.execute(text(
+            "INSERT INTO deployment_requests (status, application_name, environment_id, requested_version, "
+            "requested_by_name, form, place_label, deploy_date, window_start, window_end, requester_email, notes) "
+            "VALUES ('submitted', 'tagid-admin-api', :e, 'v3.33.5', 'hardik', 'simple', 'SU / su-prod (10.0.0.81)', "
+            "'2026-12-23', '21:00', '23:30', 'hardik@example.com', 'Inform once done')"), {"e": env})
+    alembic("downgrade", "0007")
+    with eng.begin() as c:
+        assert rows(c, "SELECT application_name, notes FROM deployment_requests ORDER BY id") == [
+            ("TagID", None),
+            ("tagid-admin-api", "Client / Server: SU / su-prod (10.0.0.81)\nDeployment date: 2026-12-23 21:00 - 23:30\n"
+                                "Developer email: hardik@example.com\nInform once done")]
+    alembic("upgrade", "head")
+    with eng.begin() as c:
+        assert rows(c, "SELECT count(*), min(form), max(form) FROM deployment_requests") == [(2, "inventory", "inventory")]

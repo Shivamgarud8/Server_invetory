@@ -255,3 +255,14 @@ Deployment requests by email. One migration (`0007`), additive and reversible; n
 - [x] **Deployments → Email** settings (needs `reports.manage`), audited with a diff; recipients preview in the form;
       **Deployment request** button in the top bar
 - [x] Tests: `tests/test_v31_deploy_email.py`; `test_v3_fix_upgrade.py` covers 0007 down → up
+
+## 9. Release 3.2.0 scope (2026-12-21)
+The developers' deployment-request form, with the fields of the Google form it replaces. One migration (`0008`),
+additive; its downgrade keeps short-form requests and moves their extra fields into the notes.
+- [x] Form: Client / Server (from the client architecture, or typed + environment), date, start / end time or
+      anytime, GitHub release URL (application + version read from it), notes for DevOps, developer email
+- [x] `GET /api/deploy-requests/places` (environment-scoped); `form = simple | inventory` on requests
+- [x] Email subject and details follow the form; To / CC start from `DEPLOY_EMAIL_TO` / `DEPLOY_EMAIL_CC`
+- [x] The detailed form stays for DevOps (*Versions: update*) and for existing requests
+- [x] Tests: `tests/test_v32_deploy_form.py`; `test_v3_fix_upgrade.py` covers 0008 down → up
+

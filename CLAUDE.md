@@ -2,7 +2,8 @@
 
 3.0.0 = Phases 1–5 + grey theme. 3.0.1 = UI clean-up (icons, safe forms with drafts, servers by role, template
 wizard, credential kinds + SSH helper, Monitoring tabs). 3.1.0 = deployment requests by email (one thread per
-request, approver in CC, replies via IMAP). Phases 6–8 are open. Spec: `docs/SPEC.md` (§1–§24). Plan + checklist: `docs/PLAN.md`. Do one phase per session.
+request, approver in CC, replies via IMAP). 3.2.0 = the developers' short request form (fields of the old Google form).
+Phases 6–8 are open. Spec: `docs/SPEC.md` (§1–§24). Plan + checklist: `docs/PLAN.md`. Do one phase per session.
 
 ## Stack
 - Backend: Python 3.12, FastAPI 0.115, SQLAlchemy 2.0 (sync, `Session`), Alembic, psycopg 3, Pydantic 2, httpx
@@ -28,7 +29,7 @@ backend/app/
   scheduler.py     worker loop (advisory lock): email reports, checks, daily snapshots
   reports.py backup.py config.py db.py preflight.py secrets_init.py netutil.py
   deploy_mail.py   deployment-request email thread (SMTP via reports) + IMAP reply ingestion; settings in app_settings
-backend/alembic/versions/   0001 … 0007 (each has downgrade(); 0003's downgrade keeps application_versions.client_id
+backend/alembic/versions/   0001 … 0008 (each has downgrade(); 0003's downgrade keeps application_versions.client_id
                             so instances keep their client and upgrade can run again)
 backend/tests/              end-to-end pytest against a real PostgreSQL; test_v3_fix_upgrade.py runs 0002 ↔ head
                             in its own scratch database (needs CREATEDB)

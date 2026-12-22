@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import (
     BigInteger,
@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    Time,
     UniqueConstraint,
     func,
     text,
@@ -766,10 +767,21 @@ class DeploymentRequest(Base):
     email_last_message_id: Mapped[str | None] = mapped_column(String(255))
     email_status: Mapped[str | None] = mapped_column(String(16))  # sent | failed | disabled
     email_error: Mapped[str | None] = mapped_column(Text)
+    # 3.2.0 simple form (the developers' form): where + when + GitHub release + notes, no tracked targets.
+    # form = inventory (application + targets, marking deployed updates versions) | simple
+    form: Mapped[str] = mapped_column(String(16), default="inventory", server_default="inventory")
+    server_id: Mapped[int | None] = mapped_column(ForeignKey("servers.id", ondelete="SET NULL"), index=True)
+    place_label: Mapped[str | None] = mapped_column(String(255))  # "Client / Server" as the developer chose it
+    deploy_date: Mapped[date | None] = mapped_column(Date)
+    window_start: Mapped[time | None] = mapped_column(Time)
+    window_end: Mapped[time | None] = mapped_column(Time)
+    anytime: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    requester_email: Mapped[str | None] = mapped_column(String(255))  # CC'd; defaults to the account's email
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts_upd()
 
     application: Mapped[Application | None] = relationship(lazy="joined")
+    server: Mapped["Server | None"] = relationship(lazy="joined")
     client: Mapped[Client | None] = relationship(lazy="joined")
     environment: Mapped[Environment] = relationship(lazy="joined")
     release_group: Mapped[TargetGroup | None] = relationship(lazy="joined", foreign_keys=[release_group_id])

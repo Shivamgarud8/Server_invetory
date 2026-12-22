@@ -64,8 +64,16 @@ def ref(r: DeploymentRequest) -> str:
     return f"DR-{r.id:04d}"
 
 
+def _env_list(v: str) -> list[str]:
+    return [x for x in (y.strip() for y in re.split(r"[,;\s]+", v or "")) if "@" in x][:20]
+
+
 def load(db: Session) -> dict:
-    return reports.load(db, KEY, DEFAULT)[0]
+    cfg, row = reports.load(db, KEY, DEFAULT)
+    if row is None:  # never saved: start from DEPLOY_EMAIL_TO / DEPLOY_EMAIL_CC in .env
+        s = get_settings()
+        cfg = {**cfg, "to": _env_list(s.deploy_email_to), "cc": _env_list(s.deploy_email_cc)}
+    return cfg
 
 
 def save(db: Session, cfg: dict) -> None:
@@ -93,6 +101,8 @@ def _dedupe(items: list[str], exclude: set[str] = frozenset()) -> list[str]:
 
 
 def requester_email(db: Session, r: DeploymentRequest) -> str | None:
+    if r.requester_email:  # typed in the simple form (3.2.0)
+        return r.requester_email
     u = db.get(User, r.requested_by_id) if r.requested_by_id else None
     return u.email if u and u.email else None
 
@@ -107,10 +117,14 @@ def recipients(db: Session, r: DeploymentRequest, cfg: dict | None = None) -> tu
 
 
 def subject_for(r: DeploymentRequest, cfg: dict) -> str:
-    what = r.application_name + (f" / {r.component}" if r.component else "")
     # plain ASCII on purpose: clients thread by subject and encoded symbols can be re-folded differently
-    return (f"[{ref(r)}] {cfg.get('subject_prefix') or 'Deployment Request'}: {what} {r.requested_version} "
-            f"to {r.environment.name}")[:300]
+    head = f"[{ref(r)}] {cfg.get('subject_prefix') or 'Deployment Request'}: "
+    if r.form == "simple":
+        place = r.place_label or r.environment.name
+        day = f" on {r.deploy_date:%d %b %Y}" if r.deploy_date else ""
+        return (head + f"{r.application_name} {r.requested_version} to {place}{day}")[:300]
+    what = r.application_name + (f" / {r.component}" if r.component else "")
+    return (head + f"{what} {r.requested_version} to {r.environment.name}")[:300]
 
 
 def portal_link(r: DeploymentRequest) -> str | None:
@@ -153,6 +167,24 @@ def detail_rows(db: Session, r: DeploymentRequest) -> list[tuple[str, str]]:
         escape(f"{t.component}" + (f" @ {t.server.name}" if t.server else "") + (f" ({t.client.name})" if t.client else "")
                + f" — running {t.current_version}") for t in r.targets)
     gh = _safe_url(r.github_release_url)
+    if r.form == "simple":  # the developers' form: the same fields as the Google form it replaces
+        when = r.deploy_date.strftime("%A, %d %b %Y") if r.deploy_date else ""
+        if r.anytime or not r.window_start:
+            when += " — <b>anytime</b>"
+        else:
+            when += f" — <b>{r.window_start:%H:%M}</b>" + (f" to <b>{r.window_end:%H:%M}</b>" if r.window_end else "")
+        rows = [
+            ("Request", f"<b>{escape(ref(r))}</b>"),
+            ("Status", _pill(STATUS_LABEL.get(r.status, r.status), STATUS_COLOR.get(r.status, "#64748b"))),
+            ("Client / Server", f"<b>{escape(r.place_label or '')}</b>"),
+            ("Environment", _pill(r.environment.name, r.environment.color or "#64748b")),
+            ("Submitted by", who),
+            ("Deployment date", when),
+            ("GitHub release", f'<a href="{escape(gh)}">{escape(gh)}</a>' if gh else ""),
+            ("Application / version", f"{escape(r.application_name)} <b>{escape(r.requested_version)}</b>"),
+            ("Notes for DevOps", _multiline(r.notes)),
+        ]
+        return [(k, v) for k, v in rows if v]
     rows = [
         ("Request", f"<b>{escape(ref(r))}</b>"),
         ("Status", _pill(STATUS_LABEL.get(r.status, r.status), STATUS_COLOR.get(r.status, "#64748b"))),
@@ -198,10 +230,13 @@ def _plain(rows: list[tuple[str, str]]) -> str:
 def request_content(db: Session, r: DeploymentRequest, cfg: dict, resend: bool = False) -> tuple[str, str]:
     head = "Deployment request (resent)" if resend else "New deployment request"
     rows = detail_rows(db, r)
+    simple = r.form == "simple" and r.place_label
+    where = f"{r.place_label} ({r.environment.name})" if simple else r.environment.name
+    day = f" on {r.deploy_date:%d %b %Y}" if simple and r.deploy_date else ""
     html = _wrap(r, f'<h2 style="margin:0 0 4px">{escape(head)}</h2>'
                     f'<p style="color:#64748b;margin:0 0 14px">{escape(r.requested_by_name)} asks to deploy '
                     f'<b>{escape(r.application_name)} {escape(r.requested_version)}</b> to '
-                    f'<b>{escape(r.environment.name)}</b>.</p>{_details_table(rows)}', cfg)
+                    f'<b>{escape(where)}</b>{escape(day)}.</p>{_details_table(rows)}', cfg)
     link = portal_link(r)
     return html, f"{head}\n\n{_plain(rows)}\n" + (f"\nOpen in CloudOps: {link}\n" if link else "")
 

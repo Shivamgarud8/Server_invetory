@@ -1,8 +1,8 @@
 import ipaddress
-from datetime import date, datetime
-from typing import Annotated
+from datetime import date, datetime, time
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator, model_validator
 
 
 class ORM(BaseModel):
@@ -998,21 +998,53 @@ OPEN_STATUSES = ("submitted", "changes_requested", "approved")
 
 
 class DeployRequestIn(BaseModel):
-    application_id: int
+    """form=inventory: application + targets (marking deployed updates their versions).
+    form=simple (3.2.0, the developers' form): Client / Server, date + time window or anytime, GitHub release URL,
+    notes; the application and version are read from the GitHub link, the environment from the server."""
+
+    form: Literal["inventory", "simple"] = "inventory"
+    application_id: int | None = None
     component: str | None = Field(default=None, max_length=128)
     client_id: int | None = None
-    environment_id: int
-    server_id: int | None = None  # narrows auto-selected targets to one server
+    environment_id: int | None = None
+    server_id: int | None = None  # inventory: narrows auto-selected targets to one server; simple: the server
     release_group_id: int | None = None
     deployment_group_id: int | None = None
     target_ids: list[int] = []  # instances; empty = resolve from group / client / server
-    requested_version: Version
+    requested_version: Version | None = None
     github_release_url: str | None = Field(default=None, max_length=512)
     image_tag: str | None = Field(default=None, max_length=255)
-    notes: str | None = None
+    notes: str | None = Field(default=None, max_length=8000)
+    # simple form
+    place_label: str | None = Field(default=None, max_length=255)
+    deploy_date: date | None = None
+    window_start: time | None = None
+    window_end: time | None = None
+    anytime: bool = False
+    requester_email: EmailStr | None = None
 
-    _b = field_validator("component", "image_tag", "notes", mode="before")(_blank_to_none)
+    _b = field_validator("component", "image_tag", "notes", "place_label", "requester_email",
+                         mode="before")(_blank_to_none)
     _u = field_validator("github_release_url", mode="before")(_http_url)
+
+    @model_validator(mode="after")
+    def _check_form(self):
+        if self.form == "inventory":
+            missing = [k for k in ("application_id", "environment_id", "requested_version") if getattr(self, k) is None]
+            if missing:
+                raise ValueError(f"Missing: {', '.join(missing)}")
+            return self
+        if not self.github_release_url:
+            raise ValueError("Add the GitHub release URL")
+        if not self.server_id and not (self.place_label and self.environment_id):
+            raise ValueError("Choose the client / server, or type it and pick its environment")
+        if not self.deploy_date:
+            raise ValueError("Choose the deployment date")
+        if self.anytime:
+            self.window_start = self.window_end = None
+        elif not self.window_start:
+            raise ValueError("Add the start time, or tick Anytime")
+        return self
 
 
 class ReviewIn(BaseModel):
@@ -1075,6 +1107,16 @@ class DeployRequestOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     targets: list[DeployTargetOut]
+    # 3.2.0 simple form
+    form: str = "inventory"
+    server_id: int | None = None
+    server_name: str | None = None
+    place_label: str | None = None
+    deploy_date: date | None = None
+    window_start: time | None = None
+    window_end: time | None = None
+    anytime: bool = False
+    requester_email: str | None = None
     actions: list[str] = []  # what the signed-in user may do next: edit, comment, review, cancel, result
     comments: list[DeployCommentOut] | None = None  # only on the detail endpoint
     # 3.1.0 email thread
@@ -1143,3 +1185,14 @@ class DeployEmailSettingsIn(BaseModel):
     imap_port: int = Field(default=993, ge=1, le=65535)
     imap_folder: str = Field(default="INBOX", min_length=1, max_length=128)
     imap_interval_minutes: int = Field(default=2, ge=1, le=1440)
+
+
+class DeployPlaceOut(BaseModel):
+    """One choice of the simple form's Client / Server list: a client with one of its servers, or a server alone."""
+    client_id: int | None
+    client_name: str | None
+    server_id: int
+    server_name: str
+    ip: str | None
+    environment: EnvironmentOut
+

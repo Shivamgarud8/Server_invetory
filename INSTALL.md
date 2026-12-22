@@ -100,7 +100,8 @@ With the default **server-db** there is nothing else to fill in, so go straight 
 | `APP_NAME` | `TagID Infra Manager` | Footer and browser title |
 | `APP_ENV` | `production` | `development` enables `/api/docs` |
 | `APP_WORKERS` | `2` | Backend worker processes |
-| `APP_VERSION` | `3.1.0` | Docker image tag |
+| `APP_VERSION` | `3.2.0` | Docker image tag |
+| `DEPLOY_EMAIL_TO` / `DEPLOY_EMAIL_CC` | DevOps / empty | Starting To and CC of deployment-request emails (comma-separated), until **Deployments → Email** is saved |
 | `TZ` | `Asia/Kolkata` | Time zone |
 | `DEFAULT_THEME` | `system` | `light`, `dark` or `system`. Each user can change it |
 
@@ -319,21 +320,36 @@ Every deployment request becomes **one email thread**: the first email has all t
 Outlook show it as one conversation.
 
 1. Set up the mail account first in **Email & Reports** ([8a](#8a-email-reports-eg-every-15-days)). For Gmail, use the
-   Gmail address as the username and a 16-character **app password**. You do not have to turn on automatic reports.
-2. Go to **Deployments → Email** (needs the *Email & Reports: manage* permission).
-   - **To**: who deploys, e.g. the DevOps team address. Empty = the report recipients.
+   Gmail address (e.g. `devops@tagid.co.in`) as the username and the sender, and a 16-character **app password**.
+   You do not have to turn on automatic reports.
+2. Go to **Deployments → Email** (needs the *Email & Reports: manage* permission). Until it is saved, To and CC come
+   from `DEPLOY_EMAIL_TO` and `DEPLOY_EMAIL_CC` in `.env`.
+   - **To**: who deploys, e.g. `devops@tagid.co.in`. Empty = the report recipients.
    - **CC**: the approving manager (e.g. Nihar). Copied on every message of every request.
-   - **Also CC the person who made the request**: on by default. Uses the email address of their user account,
-     so give every developer an email address in **User Management**.
+   - **Also CC the person who made the request**: on by default. Uses the developer email of the request (filled
+     from their user account, and they can change it in the form).
 3. Optional, **Replies by email**: tick *Add "Reply all" answers…* and press **Check mailbox now**. The scheduler
    then reads the same mailbox over IMAP (`imap.gmail.com:993`, same login and app password) every 2 minutes and adds
    replies to the request's activity, marked *via email*. It accepts replies only from people on the thread or with a
    CloudOps account, never treats an email as an approval, and never deletes or marks mail as read.
 4. Give the approver the **Manager** role (or any role with *Deployments: approve*), so they can approve in CloudOps.
 
-Developers click **Deployment request** in the top bar (or **New deployment request** on the Deployments page). The
-form shows who will get the email. If sending fails, the request is still saved: the list shows *not emailed*, and
-the request has a **Resend email** button.
+Developers click **Deployment request** in the top bar, or open the shared link
+`http://<server>:3006/deployments?new=1` (after logging in it opens the form). The form has the same fields as the
+old Google form:
+
+| Field | Notes |
+|---|---|
+| Client Name / Server Name | From the client architecture: each client with its servers, then servers without a client. *Other* = type it and pick the environment |
+| Deployment date | Required |
+| Start time / End time, or *Anytime on that day* | Start time is required unless Anytime is ticked |
+| GitHub release URL | Required. The application and version are read from it (`…/releases/tag/v3.33.5` or `…/tree/<branch>`) |
+| Notes for DevOps team | Optional |
+| Submitted by / Developer email | From the login; the email can be changed and is copied on every email |
+
+The form shows who will get the email. If sending fails, the request is still saved: the list shows *not emailed*,
+and the request has a **Resend email** button. Marking such a request deployed does not change recorded versions;
+DevOps can use the **detailed form** link (needs *Versions: update*) when the versions should be updated too.
 
 ## 9. Move to another server (e.g. 106 → new server)
 
@@ -389,11 +405,11 @@ bash -c '. scripts/_env.sh && pg "$DB_USER" "$DB_PASSWORD" psql -d "$DB_NAME" -A
 cd ~/DevOps/Server_invetory
 ./scripts/backup.sh                       # database dump into BACKUP_DIR (keep it until you are happy)
 git fetch origin --tags
-git checkout staging && git pull          # 3.1.0 is on the staging branch (tag v3.1.0); use main once it is merged
-grep APP_VERSION .env                     # if it says an older version, change it to 3.1.0 (or delete the line)
-docker compose up -d --build              # builds 3.1.0 images, runs migrations, restarts the 3 containers
+git checkout staging && git pull          # 3.2.0 is on the staging branch (tag v3.2.0); use main once it is merged
+grep APP_VERSION .env                     # if it says an older version, change it to 3.2.0 (or delete the line)
+docker compose up -d --build              # builds 3.2.0 images, runs migrations, restarts the 3 containers
 docker compose ps                         # backend, frontend, scheduler (+ server-db): all "Up"
-docker compose logs --tail=50 tagid-portal-backend   # look for "Running upgrade … -> 0007" and no errors
+docker compose logs --tail=50 tagid-portal-backend   # look for "Running upgrade … -> 0008" and no errors
 curl -s http://localhost:${BACKEND_PORT:-8090}/api/health
 ```
 
@@ -416,6 +432,23 @@ IPs of type *network* or *management* become *additional*; the old type is kept 
 - **v3.1.0** (`0007`) emails deployment requests: one email thread per request with the approver in CC, and
   "Reply all" answers added to the request's activity. It only adds columns; existing requests have no thread until
   someone presses **Send again** on them. Set it up as in [8c](#8c-deployment-request-emails).
+- **v3.2.0** (`0008`) gives developers a short request form with the same fields as the old Google form (Client /
+  Server, date, start / end time or anytime, GitHub release URL, notes, developer email). Existing requests are kept
+  as they are and keep the detailed form.
+
+### Going back to 3.1.0 (only if something is wrong)
+
+```bash
+docker compose stop tagid-portal-scheduler tagid-portal-backend
+docker compose run --rm --no-deps --entrypoint alembic tagid-portal-backend downgrade 0007   # undo 0008
+git checkout v3.1.0
+sed -i 's/^APP_VERSION=.*/APP_VERSION=3.1.0/' .env
+docker compose up -d --build
+docker compose exec tagid-portal-backend alembic current      # must say 0007
+```
+
+Requests made with the short form stay. Their Client / Server, date, time window and developer email are written
+into their notes, because 3.1.0 has no fields for them.
 
 ### Going back to 3.0.1 (only if something is wrong)
 

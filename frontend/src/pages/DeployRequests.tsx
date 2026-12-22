@@ -7,6 +7,7 @@ import { PageHead } from "../components/Layout";
 import { GroupEditor, MemberChips } from "../components/groups";
 import { FormModal } from "../components/form";
 import { DeployEmailSettings, EmailPreview } from "../components/deployEmail";
+import { SimpleRequestForm } from "../components/deployForm";
 import { ClientChip, EnvBadge, Field, Modal, StatusIcon, fmtDate, timeAgo, useUi } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -70,7 +71,8 @@ function RequestList({ openId, startNew, onOpen }: { openId: number | null; star
   const [mine, setMine] = useState(false);
   const seeAll = can("deployments.view") || can("deployments.review") || can("deployments.deploy");
   const { data, error, reload, loading } = useLoad(() => api.get<DeployRequest[]>("/deploy-requests", { state, mine: mine ? "true" : "" }), [state, mine]);
-  const [form, setForm] = useState<DeployRequest | "new" | null>(null);
+  // new = the developers' form (like the Google form); detailed = application + targets, updates recorded versions
+  const [form, setForm] = useState<DeployRequest | "new" | "detailed" | null>(null);
   // the "Deployment request" button in the top bar links here with ?new=1
   useEffect(() => {
     if (startNew) {
@@ -97,7 +99,7 @@ function RequestList({ openId, startNew, onOpen }: { openId: number | null; star
       ) : (
         <div className="table-wrap">
           <table className="tbl">
-            <thead><tr><th>#</th><th>Application</th><th>Where</th><th>Version</th><th>Status</th><th>Requested by</th><th>Updated</th></tr></thead>
+            <thead><tr><th>#</th><th>Application</th><th>Where</th><th>Version</th><th>When</th><th>Status</th><th>Requested by</th><th>Updated</th></tr></thead>
             <tbody>
               {data?.map((r) => (
                 <tr key={r.id} className="clickable" onClick={() => onOpen(r.id)}>
@@ -106,12 +108,14 @@ function RequestList({ openId, startNew, onOpen }: { openId: number | null; star
                   <td>
                     <div className="row wrap" style={{ gap: 4 }}>
                       <EnvBadge env={r.environment} />
-                      {r.client && <ClientChip client={r.client} />}
+                      {r.form !== "simple" && r.client && <ClientChip client={r.client} />}
                       {r.deployment_group_name && <span className="badge gray">{r.deployment_group_name}</span>}
                     </div>
-                    <div className="small muted">{r.targets.length} target{r.targets.length === 1 ? "" : "s"}</div>
+                    <div className="small muted">{r.form === "simple" ? r.place_label : `${r.targets.length} target${r.targets.length === 1 ? "" : "s"}`}</div>
                   </td>
-                  <td className="mono nowrap"><span className="muted">{r.current_version || "—"}</span> → <b>{r.requested_version}</b></td>
+                  <td className="mono nowrap">{r.form === "simple" ? <b>{r.requested_version}</b>
+                    : <><span className="muted">{r.current_version || "—"}</span> → <b>{r.requested_version}</b></>}</td>
+                  <td className="small nowrap">{whenText(r) || <span className="muted">—</span>}</td>
                   <td><DeployStatusBadge status={r.status} />{r.email_status === "failed" && <> <span className="badge danger" title={r.email_error || ""}><Mail size={11} /> not emailed</span></>}</td>
                   <td>{r.requested_by_name}</td>
                   <td className="small muted nowrap" title={fmtDate(r.updated_at, true)}>{timeAgo(r.updated_at)}</td>
@@ -121,12 +125,24 @@ function RequestList({ openId, startNew, onOpen }: { openId: number | null; star
           </table>
         </div>
       )}
-      {form && <RequestForm initial={form === "new" ? null : form} onClose={() => setForm(null)}
-        onSaved={(r) => { setForm(null); reload(); onOpen(r.id); }} />}
+      {form && (form === "new" || (form !== "detailed" && form.form === "simple")
+        ? <SimpleRequestForm initial={form === "new" ? null : form} onClose={() => setForm(null)}
+          onSaved={(r) => { setForm(null); reload(); onOpen(r.id); }}
+          onDetailed={form === "new" && can("versions.update") ? () => setForm("detailed") : undefined} />
+        : <RequestForm initial={form === "detailed" ? null : form} onClose={() => setForm(null)}
+          onSaved={(r) => { setForm(null); reload(); onOpen(r.id); }} />)}
       {openId != null && <RequestDetail id={openId} onClose={() => onOpen(null)} onChanged={reload}
         onEdit={(r) => { onOpen(null); setForm(r); }} />}
     </div>
   );
+}
+
+/** "Wed 23 Dec 2026 · anytime" / "Wed 23 Dec 2026 · 21:00–23:30"; empty for requests made with the detailed form */
+export function whenText(r: DeployRequest) {
+  if (!r.deploy_date) return "";
+  const day = new Date(`${r.deploy_date}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
+  if (r.anytime || !r.window_start) return `${day} · anytime`;
+  return `${day} · ${r.window_start.slice(0, 5)}${r.window_end ? `–${r.window_end.slice(0, 5)}` : ""}`;
 }
 
 // ---------------------------------------------------------------- form
@@ -326,7 +342,9 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
     if (!r) return;
     const ok = await confirm(res === "deployed" ? "Mark as deployed?" : "Mark as failed?",
       res === "deployed"
-        ? <p>All {r.targets.length} target(s) will be recorded as running <b className="mono">{r.requested_version}</b>. Only do this after the deployment is really live.</p>
+        ? (r.targets.length
+          ? <p>All {r.targets.length} target(s) will be recorded as running <b className="mono">{r.requested_version}</b>. Only do this after the deployment is really live.</p>
+          : <p>{r.application_name} <b className="mono">{r.requested_version}</b> on <b>{r.place_label || r.environment.name}</b> will be marked deployed and everyone on the email thread is told. Only do this after it is really live.</p>)
         : <p>Versions stay as they are. Add the reason in the comment box first if you can.</p>, res === "failed");
     if (ok && (await act("result", { result: res, notes: comment }, res === "deployed" ? "Versions updated" : "Marked failed"))) setComment("");
   };
@@ -370,7 +388,16 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
         <DeployStatusBadge status={r.status} />
         <span className="small muted">{STATUS[r.status][2]}</span>
       </div>
-      <dl className="kv">
+      {r.form === "simple" ? <dl className="kv">
+        <dt>Client / Server</dt><dd><b>{r.place_label}</b></dd>
+        <dt>Environment</dt><dd><EnvBadge env={r.environment} /></dd>
+        <dt>Deployment date</dt><dd>{whenText(r)}</dd>
+        {r.github_release_url && <><dt>GitHub release</dt><dd><a href={r.github_release_url} target="_blank" rel="noopener noreferrer">{r.github_release_url} <ExternalLink size={12} /></a></dd></>}
+        <dt>Application</dt><dd>{r.application_name} <b className="mono">{r.requested_version}</b></dd>
+        <dt>Submitted by</dt><dd>{r.requested_by_name}{r.requester_email && <span className="muted"> · {r.requester_email}</span>} · {fmtDate(r.created_at, true)}</dd>
+        {r.reviewed_by_name && <><dt>Reviewed by</dt><dd>{r.reviewed_by_name} · {fmtDate(r.reviewed_at, true)}</dd></>}
+        {r.notes && <><dt>Notes for DevOps</dt><dd style={{ whiteSpace: "pre-wrap" }}>{r.notes}</dd></>}
+      </dl> : <dl className="kv">
         <dt>Version</dt><dd className="mono"><span className="muted">{r.current_version || "—"}</span> → <b>{r.requested_version}</b></dd>
         <dt>Environment</dt><dd><EnvBadge env={r.environment} /></dd>
         {r.component && <><dt>Part</dt><dd>{r.component}</dd></>}
@@ -382,8 +409,9 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
         <dt>Requested by</dt><dd>{r.requested_by_name} · {fmtDate(r.created_at, true)}</dd>
         {r.reviewed_by_name && <><dt>Reviewed by</dt><dd>{r.reviewed_by_name} · {fmtDate(r.reviewed_at, true)}</dd></>}
         {r.notes && <><dt>Notes</dt><dd style={{ whiteSpace: "pre-wrap" }}>{r.notes}</dd></>}
-      </dl>
+      </dl>}
 
+      {r.targets.length > 0 && <>
       <h3 style={{ marginTop: 18 }}>Targets ({r.targets.length})</h3>
       <div className="table-wrap card">
         <table className="tbl">
@@ -394,6 +422,7 @@ function RequestDetail({ id, onClose, onChanged, onEdit }: { id: number; onClose
           ))}</tbody>
         </table>
       </div>
+      </>}
 
       {r.email_status && r.email_status !== "disabled" && <>
         <h3 style={{ marginTop: 18 }}>Email thread</h3>
